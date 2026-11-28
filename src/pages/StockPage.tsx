@@ -21,6 +21,9 @@ export function StockPage() {
   const [all, setAll] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
   const [cat, setCat] = useState<StockCategory | 'all'>('all')
+  // 分類分組：預設收合，點標題才展開
+  const [expanded, setExpanded] = useState<Set<StockCategory>>(new Set())
+  const toggleGroup = (c: StockCategory) => setExpanded((x) => { const n = new Set(x); if (n.has(c)) n.delete(c); else n.add(c); return n })
 
   // 產品知識庫的名稱與分類（冷氣「室外機/室內機」拆開對應）
   const catalog = useLiveQuery(async () => {
@@ -57,11 +60,14 @@ export function StockPage() {
       return fa - fb || (b.arrivals[fa] ?? 0) - (a.arrivals[fb] ?? 0) || a.model.localeCompare(b.model)
     })
   }, [base, activeCat, catOf])
+  // 「所有分類」且沒有搜尋時：分組並可收合；搜尋或選了某分類時直接列出
+  const grouped = activeCat === 'all' && !key
   // 「全部」時依分類分組（分類順序固定）
   const groups = useMemo(
     () => CATEGORY_ORDER.map((c) => ({ cat: c, rows: list.filter((r) => catOf.get(r.model) === c) })).filter((g) => g.rows.length),
     [list, catOf],
   )
+  const allOpen = groups.length > 0 && groups.every((g) => expanded.has(g.cat))
   const weekTotals = weeks.map((_, i) => list.reduce((s, r) => s + (r.arrivals[i] ?? 0), 0))
   const max = Math.max(1, ...list.flatMap((r) => r.arrivals))
   const stale = data?.reportDate ? daysSince(data.reportDate) > STALE_DAYS : false
@@ -128,20 +134,45 @@ export function StockPage() {
                   </div>
                 </div>
 
+                {grouped && groups.length > 1 && (
+                  <div className="mb-2 flex justify-end">
+                    <button type="button" onClick={() => setExpanded(allOpen ? new Set() : new Set(groups.map((g) => g.cat)))} className="h-9 px-2 text-[13px] text-sub active:text-ink">
+                      {allOpen ? '全部收合' : '全部展開'}
+                    </button>
+                  </div>
+                )}
                 <div data-testid="stock-list">
-                  {groups.map((g) => (
-                    <section key={g.cat} className="mb-4" aria-label={`${CATEGORY_LABEL[g.cat]}到貨`} data-group={g.cat}>
-                      {activeCat === 'all' && (
-                        <h3 className="mb-1.5 flex items-baseline justify-between px-1">
-                          <span className="text-[15px] text-ink">{CATEGORY_LABEL[g.cat]}</span>
-                          <span className="text-[12px] tabular-nums text-sub">{g.rows.length} 款・共 {g.rows.reduce((n, r) => n + total(r), 0)} 台</span>
-                        </h3>
-                      )}
-                      <ul className="space-y-1.5">
-                        {g.rows.map((r) => <Row key={r.model} r={r} weeks={weeks} max={max} name={catalog?.get(modelKey(r.model))?.name ?? null} open={open === r.model} onToggle={() => setOpen(open === r.model ? null : r.model)} />)}
-                      </ul>
-                    </section>
-                  ))}
+                  {groups.map((g) => {
+                    const isOpen = !grouped || expanded.has(g.cat)
+                    const sums = weeks.map((_, i) => g.rows.reduce((n, r) => n + (r.arrivals[i] ?? 0), 0))
+                    return (
+                      <section key={g.cat} className="mb-2" aria-label={`${CATEGORY_LABEL[g.cat]}到貨`} data-group={g.cat} data-open={isOpen ? 1 : 0}>
+                        {grouped && (
+                          <button
+                            type="button"
+                            onClick={() => toggleGroup(g.cat)}
+                            aria-expanded={isOpen}
+                            aria-label={`${CATEGORY_LABEL[g.cat]}，${g.rows.length} 款，共 ${sums.reduce((a, b) => a + b, 0)} 台`}
+                            className={`block w-full rounded-2xl border px-3 py-2.5 text-left transition-colors duration-500 ${isOpen ? 'border-accent/30 bg-white/[0.07]' : 'border-white/[0.1] bg-white/[0.05] active:bg-white/[0.08]'}`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <span className="text-[16px] text-ink">{CATEGORY_LABEL[g.cat]}</span>
+                              <span className="text-[12px] tabular-nums text-sub" data-testid="group-summary">{g.rows.length} 款・共 {sums.reduce((a, b) => a + b, 0)} 台</span>
+                              <span className={`ml-auto text-sub transition-transform duration-500 ${isOpen ? 'rotate-90' : ''}`} aria-hidden>{Icon.chevron}</span>
+                            </span>
+                            <span className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0,1fr))` }}>
+                              {sums.map((q, i) => <HeatCell key={weeks[i]} q={q} max={Math.max(1, ...sums)} date={weeks[i]} />)}
+                            </span>
+                          </button>
+                        )}
+                        {isOpen && (
+                          <ul className={`space-y-1.5 ${grouped ? 'hsp-reveal mt-1.5 border-l-2 border-accent/25 pl-2' : ''}`}>
+                            {g.rows.map((r) => <Row key={r.model} r={r} weeks={weeks} max={max} name={catalog?.get(modelKey(r.model))?.name ?? null} open={open === r.model} onToggle={() => setOpen(open === r.model ? null : r.model)} />)}
+                          </ul>
+                        )}
+                      </section>
+                    )
+                  })}
                 </div>
                 {list.length === 0 && <p className="py-10 text-center text-sub">{key ? `庫存表中沒有「${q.trim()}」` : '未來幾週沒有預計到貨'}</p>}
 
