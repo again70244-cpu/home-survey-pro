@@ -61,14 +61,18 @@ function makeEnv(opts: { xlsx?: Uint8Array; subject?: string; from?: string; fet
   const props = new Map<string, string>([['PRODUCT_SYNC_URL', 'https://x.supabase.co/functions/v1/product-sync'], ['PRODUCT_SYNC_SECRET', SECRET], ['STOCK_SYNC_SENDER', 'stock-sender@example.com']])
   const read: string[] = []
   const sent: { url: string; opts: any }[] = []
-  const blob = (name: string, data: Uint8Array) => ({ getName: () => name, getDataAsString: () => { read.push(name); return strFromU8(data) }, copyBlob() { return this }, bytes: data })
+  const blob = (name: string, data: Uint8Array) => ({ getName: () => name, getDataAsString: () => { read.push(name); return strFromU8(data) }, copyBlob() { return this }, setContentType(t: string) { (this as any).type = t; return this }, bytes: data, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' as string })
   const att = blob('LG261121庫存表.xlsx', opts.xlsx ?? makeXlsx([MAIN, ORDERS, ALLOC]))
   const msg = { getId: () => '18c0ffee0001abcd', getFrom: () => opts.from ?? 'Sender <Stock-Sender@example.com>', getSubject: () => opts.subject ?? 'LG261121庫存表', getDate: () => new Date('2026-11-21T12:30:00Z'), getAttachments: () => [att] }
   const ctx: any = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props.get(k) ?? null, setProperty: (k: string, v: string) => void props.set(k, v) }) },
     GmailApp: { search: () => [{ getMessages: () => [msg] }] },
     Utilities: {
-      unzip: (b: { bytes: Uint8Array }) => Object.entries(unzipSync(b.bytes)).map(([n, d]) => blob(n, d)),
+      // 和真正的 Apps Script 一樣：只接受 application/zip
+      unzip: (b: { bytes: Uint8Array; type?: string }) => {
+        if (b.type !== 'application/zip') throw new Error('以下引數無效：ContentType；應為以下類型：application/zip')
+        return Object.entries(unzipSync(b.bytes)).map(([n, d]) => blob(n, d))
+      },
       getUuid: () => randomUUID(),
       computeHmacSha256Signature: (m: string, k: string) => [...createHmac('sha256', k).update(m, 'utf8').digest()].map((x) => (x > 127 ? x - 256 : x)),
       Charset: { UTF_8: 'UTF-8' },
@@ -92,7 +96,7 @@ function makeEnv(opts: { xlsx?: Uint8Array; subject?: string; from?: string; fet
 describe('StockSync.gs：解析每週庫存表', () => {
   it('只取第一個工作表的白名單欄位，數值正確', () => {
     const { ctx } = makeEnv()
-    const p = ctx.stockParseXlsx_({ bytes: makeXlsx([MAIN, ORDERS, ALLOC]) })
+    const p = ctx.stockParseXlsx_({ bytes: makeXlsx([MAIN, ORDERS, ALLOC]), setContentType(t: string) { (this as any).type = t; return this } })
     expect(p.weekDates).toEqual(['2026-11-28', '2026-12-05', '2026-12-12'])
     expect(p.items).toEqual([
       { model: '55QNED86BTA', status: '暫停', nextShip: '2026-12-05', arrivals: [0, 26, 23] },

@@ -133,7 +133,9 @@ function stockBuildPayload_(parsed, subject, date, messageId) {
 // ---------------------------------------------------------------------------
 function stockParseXlsx_(blob) {
   var files = {};
-  Utilities.unzip(blob).forEach(function (b) { files[b.getName()] = b; });
+  // .xlsx 其實是 zip 檔；Utilities.unzip 只接受標示為 application/zip 的檔案
+  var zip = typeof blob.setContentType === 'function' ? blob.setContentType('application/zip') : blob;
+  Utilities.unzip(zip).forEach(function (b) { files[b.getName()] = b; });
   var text = function (name) { var b = files[name] || files['/' + name]; return b ? b.getDataAsString('UTF-8') : null; };
 
   var wb = text('xl/workbook.xml');
