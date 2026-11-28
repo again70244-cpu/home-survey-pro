@@ -5,7 +5,7 @@ import { db } from '../db/db'
 import { getCatalogMeta, refreshCatalog, useCatalogSyncState } from '../catalog/catalogSync'
 import { catalogStats, fmtTime, QUALITY_LABEL, searchProducts } from '../catalog/search'
 import type { CatalogProduct } from '../catalog/types'
-import { Icon, IconButton, PageTitle, TextButton, TextInput, TopBar } from '../components/ui'
+import { Icon, PageTitle, TextButton, TextInput, TopBar } from '../components/ui'
 
 function QualityTag({ q }: { q: CatalogProduct['data_quality'] }) {
   const cls = q === 'complete' ? 'text-ink/75' : q === 'missing' ? 'text-oak' : 'text-red-700'
@@ -97,9 +97,8 @@ export function CatalogPage() {
   const chip = (active: boolean) => `shrink-0 rounded-full px-3.5 py-1.5 text-[13px] ${active ? 'glass-dark' : 'glass text-ink'}`
 
   return (
-    <div className="min-h-dvh pb-10">
+    <div className="min-h-dvh pb-28">
       <TopBar
-        left={<IconButton label="返回" onClick={() => nav('/')}>{Icon.back}紀錄</IconButton>}
         right={<TextButton onClick={() => nav('/catalog/multi-split')}>一對多搭配</TextButton>}
       />
       <main className="mx-auto max-w-2xl px-6">

@@ -1,3 +1,4 @@
+import { clearStockCache } from '../stock/stock'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -69,6 +70,7 @@ export function SettingsPage() {
   async function logout() {
     const pending = await db.outbox.where('userId').equals(userId).count()
     if (pending > 0 && !confirm(`還有 ${pending} 筆資料尚未同步到雲端。\n登出後資料仍保留在這台裝置，重新登入會繼續同步。\n\n確定要登出嗎？`)) return
+    await clearStockCache() // 到貨資料不留在裝置上
     await supabase!.auth.signOut({ scope: 'local' })
   }
 

@@ -42,7 +42,6 @@ export function HomePage() {
   return (
     <div className="min-h-dvh pb-28">
       <TopBar
-        left={<TextButton onClick={() => nav('/catalog')} aria-label="LG 產品知識庫">{Icon.book}產品知識庫</TextButton>}
         right={
           <TextButton onClick={() => nav('/settings')} aria-label="設定">{Icon.settings}設定</TextButton>
         }
@@ -105,7 +104,7 @@ export function HomePage() {
         )}
       </main>
 
-      <BottomBar>
+      <BottomBar raised>
         <Button className="h-14 w-full" onClick={() => nav('/survey/new')}>
           {Icon.plus} 新增場勘
         </Button>

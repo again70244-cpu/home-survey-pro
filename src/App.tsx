@@ -1,7 +1,9 @@
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthProvider'
 import { isSupabaseConfigured } from './lib/supabase'
-import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SetupNeededPage, SignupPage } from './pages/AuthPages'
+import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SetupNeededPage } from './pages/AuthPages'
+import { StockPage } from './pages/StockPage'
+import { TabBar } from './components/TabBar'
 import { HomePage } from './pages/HomePage'
 import { SurveyFormPage } from './pages/SurveyFormPage'
 import { SurveyDetailPage } from './pages/SurveyDetailPage'
@@ -43,13 +45,13 @@ function AppRoutes() {
     return (
       <Routes>
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/signup" element={<SignupPage />} />
         <Route path="/forgot" element={<ForgotPasswordPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     )
 
   return (
+    <>
     <div key={pathname} className="hsp-page">
     <Routes>
       <Route path="/" element={<HomePage />} />
@@ -62,11 +64,14 @@ function AppRoutes() {
       <Route path="/conflicts" element={<ConflictsPage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/catalog" element={<CatalogPage />} />
+      <Route path="/stock" element={<StockPage />} />
       <Route path="/catalog/multi-split" element={<MultiSplitPage />} />
       <Route path="/catalog/:productId" element={<CatalogProductPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </div>
+    <TabBar />
+    </>
   )
 }
 

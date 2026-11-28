@@ -1,0 +1,273 @@
+/**
+ * 集雅社到貨資訊同步（Gmail 每週庫存表 → Supabase）
+ *
+ * 安裝（與「LG 產品同步」放在同一個 Apps Script 專案，共用同一組密鑰，不需要新增指令碼屬性）：
+ *   試算表 → 擴充功能 → Apps Script → 左側「檔案」旁的 ＋ → 指令碼 → 命名 StockSync → 貼上本檔 → 儲存
+ *   專案設定 → 指令碼屬性 新增 STOCK_SYNC_SENDER = 庫存表寄件者的 Email（寄件者不寫在程式碼裡）
+ *   選擇函式 stockSyncSetup → 執行 → 授權（會要求讀取 Gmail：用來找每週的庫存表附件）
+ *   之後每 6 小時自動檢查一次；也可以手動執行 stockSyncNow
+ *
+ * 安全
+ * - 只找指定寄件者（指令碼屬性 STOCK_SYNC_SENDER）、主旨含「庫存表」的信件附件
+ * - Excel 只解析「第一個工作表」，而且只取：型號、狀態、新下單預計可出貨日、預計到店日（集雅社分配量）各週數量
+ *   訂單狀況、寄庫倉（收貨人、地址）、分配量（其他通路）等工作表完全不解析，也不會送出
+ * - 送出前再過一次白名單；伺服器端也會拒絕任何其他欄位
+ * - 密鑰只存在 Script Properties（PRODUCT_SYNC_SECRET），不寫在程式碼裡
+ */
+
+var SS_SUBJECT_KEYWORD = '庫存表';
+var SS_CHECK_HOURS = 6;
+var SS_DONE_KEY = 'STOCK_SYNC_DONE_IDS';
+var SS_LAST_KEY = 'STOCK_SYNC_LAST_RESULT';
+var SS_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9.\-_/+ ]{0,59}$/;
+
+// ---------------------------------------------------------------------------
+// 安裝與執行
+// ---------------------------------------------------------------------------
+function stockSyncSetup() {
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('PRODUCT_SYNC_SECRET')) throw new Error('請先完成「LG 產品同步」的設定（需要 PRODUCT_SYNC_SECRET）');
+  if (!stockSyncUrl_()) throw new Error('找不到同步網址：請確認指令碼屬性 PRODUCT_SYNC_URL 已設定');
+  if (!stockSender_()) throw new Error('請先在「專案設定 → 指令碼屬性」設定 STOCK_SYNC_SENDER（庫存表寄件者的 Email）');
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'stockSyncScheduled') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('stockSyncScheduled').timeBased().everyHours(SS_CHECK_HOURS).create();
+  var r = stockSyncRun_();
+  Logger.log('到貨同步已安裝（每 ' + SS_CHECK_HOURS + ' 小時檢查一次）。首次結果：' + JSON.stringify(r));
+  return r;
+}
+function stockSyncScheduled() { stockSyncRun_(); }
+function stockSyncNow() { var r = stockSyncRun_(); Logger.log(JSON.stringify(r)); return r; }
+function stockSyncShowLast() { Logger.log(PropertiesService.getScriptProperties().getProperty(SS_LAST_KEY) || '尚未同步過'); }
+
+function stockSender_() {
+  var s = String(PropertiesService.getScriptProperties().getProperty('STOCK_SYNC_SENDER') || '').trim().toLowerCase();
+  return /^[^\s@"]+@[^\s@"]+$/.test(s) ? s : null;
+}
+
+function stockSyncUrl_() {
+  var props = PropertiesService.getScriptProperties();
+  var u = props.getProperty('STOCK_SYNC_URL');
+  if (u) return u;
+  var p = props.getProperty('PRODUCT_SYNC_URL');
+  return p ? p.replace(/product-sync\/?$/, 'stock-sync') : null;
+}
+
+/** 找出還沒匯入的庫存表信件，依日期由舊到新逐封匯入 */
+function stockSyncRun_() {
+  var props = PropertiesService.getScriptProperties();
+  var sender = stockSender_();
+  if (!sender) return { at: new Date().toISOString(), checked: 0, results: [{ code: 0, error: '尚未設定 STOCK_SYNC_SENDER' }] };
+  var done = JSON.parse(props.getProperty(SS_DONE_KEY) || '[]');
+  var results = [];
+  var msgs = [];
+  GmailApp.search('from:' + sender + ' subject:' + SS_SUBJECT_KEYWORD + ' has:attachment newer_than:21d', 0, 10).forEach(function (th) {
+    th.getMessages().forEach(function (m) {
+      var from = String(m.getFrom() || '').toLowerCase();
+      if (from.indexOf(sender) < 0) return;
+      if (String(m.getSubject() || '').indexOf(SS_SUBJECT_KEYWORD) < 0) return;
+      if (done.indexOf(m.getId()) >= 0) return;
+      msgs.push(m);
+    });
+  });
+  msgs.sort(function (a, b) { return a.getDate().getTime() - b.getDate().getTime(); });
+  msgs.forEach(function (m) {
+    var r;
+    try {
+      var att = m.getAttachments().filter(function (a) { return /\.xlsx$/i.test(a.getName()); })[0];
+      if (!att) throw new Error('找不到 .xlsx 附件');
+      var parsed = stockParseXlsx_(att.copyBlob());
+      var payload = stockBuildPayload_(parsed, m.getSubject(), m.getDate(), m.getId());
+      r = stockSend_(payload);
+      if (r.code === 200) done.push(m.getId());
+    } catch (e) {
+      r = { code: 0, error: String(e && e.message || e) };
+    }
+    r.subject = m.getSubject();
+    results.push(r);
+  });
+  props.setProperty(SS_DONE_KEY, JSON.stringify(done.slice(-40)));
+  var summary = { at: new Date().toISOString(), checked: msgs.length, results: results };
+  props.setProperty(SS_LAST_KEY, JSON.stringify(summary).slice(0, 8000));
+  return summary;
+}
+
+function stockSend_(payload) {
+  var props = PropertiesService.getScriptProperties();
+  var secret = props.getProperty('PRODUCT_SYNC_SECRET');
+  var body = JSON.stringify(payload);
+  var ts = String(Date.now());
+  var rid = Utilities.getUuid().replace(/-/g, '');
+  var sig = Utilities.computeHmacSha256Signature('stock.' + ts + '.' + rid + '.' + body, secret, Utilities.Charset.UTF_8)
+    .map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+  var res = UrlFetchApp.fetch(stockSyncUrl_(), {
+    method: 'post', contentType: 'application/json', payload: body, muteHttpExceptions: true,
+    headers: { 'X-Sync-Timestamp': ts, 'X-Sync-Request-Id': rid, 'X-Sync-Signature': sig },
+  });
+  var text = res.getContentText();
+  var json = null;
+  try { json = JSON.parse(text); } catch (e) { /* 非 JSON */ }
+  return { code: res.getResponseCode(), body: json || text.slice(0, 300), items: payload.items.length, report_date: payload.report_date };
+}
+
+// ---------------------------------------------------------------------------
+// 整理成送出的資料（只有白名單欄位）
+// ---------------------------------------------------------------------------
+function stockBuildPayload_(parsed, subject, date, messageId) {
+  var m = /LG(\d{2})(\d{2})(\d{2})/.exec(String(subject || ''));
+  var reportDate = m ? '20' + m[1] + '-' + m[2] + '-' + m[3] : Utilities.formatDate(date, 'Asia/Taipei', 'yyyy-MM-dd');
+  return {
+    report_date: reportDate,
+    message_id: String(messageId),
+    received_at: date.toISOString(),
+    week_dates: parsed.weekDates,
+    items: parsed.items.map(function (it) {
+      return { model: it.model, status: it.status, next_ship: it.nextShip, arrivals: it.arrivals };
+    }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Excel（.xlsx）解析：只讀第一個工作表
+// ---------------------------------------------------------------------------
+function stockParseXlsx_(blob) {
+  var files = {};
+  Utilities.unzip(blob).forEach(function (b) { files[b.getName()] = b; });
+  var text = function (name) { var b = files[name] || files['/' + name]; return b ? b.getDataAsString('UTF-8') : null; };
+
+  var wb = text('xl/workbook.xml');
+  if (!wb) throw new Error('不是有效的 Excel 檔');
+  var date1904 = /<workbookPr\b[^>]*date1904="(1|true)"/.test(wb);
+  var first = /<sheet\b[^>]*?r:id="([^"]+)"/.exec(wb);
+  if (!first) throw new Error('Excel 沒有工作表');
+  var rels = text('xl/_rels/workbook.xml.rels') || '';
+  var relRe = new RegExp('<Relationship\\b[^>]*?Id="' + first[1] + '"[^>]*?Target="([^"]+)"|<Relationship\\b[^>]*?Target="([^"]+)"[^>]*?Id="' + first[1] + '"');
+  var rel = relRe.exec(rels);
+  if (!rel) throw new Error('找不到第一個工作表');
+  var target = (rel[1] || rel[2]).replace(/^\//, '');
+  var sheetPath = target.indexOf('xl/') === 0 ? target : 'xl/' + target;
+  var sheetXml = text(sheetPath);
+  if (!sheetXml) throw new Error('讀不到第一個工作表');
+
+  var shared = stockSharedStrings_(text('xl/sharedStrings.xml') || '');
+  var grid = stockReadCells_(sheetXml, shared, 12); // 前 12 列（找標題用）
+  var hr = -1, cols = {};
+  for (var r = 0; r < grid.length && hr < 0; r++) {
+    var row = grid[r] || [];
+    for (var c = 0; c < row.length; c++) if (String(row[c] == null ? '' : row[c]).trim() === '型號') { hr = r; cols.model = c; break; }
+  }
+  if (hr < 0) throw new Error('第一個工作表找不到「型號」標題');
+  var head = grid[hr];
+  for (var c2 = 0; c2 < head.length; c2++) {
+    var h = String(head[c2] == null ? '' : head[c2]).trim();
+    if (h === '狀態') cols.status = c2;
+    if (h.indexOf('新下單預計可出貨日') >= 0) cols.next = c2;
+  }
+  // 預計到店日：標題列上一列的群組標題（含合併儲存格）含「到店」或「集雅社」，且標題是日期
+  var group = (grid[hr - 1] || []).slice();
+  stockMerges_(sheetXml).forEach(function (mg) {
+    if (mg.r1 !== hr - 1) return;
+    for (var k = mg.c1; k <= mg.c2; k++) group[k] = group[mg.c1];
+  });
+  var weekCols = [];
+  for (var c3 = 0; c3 < head.length; c3++) {
+    var g = String(group[c3] == null ? '' : group[c3]);
+    if (!/到店|集雅社/.test(g)) continue;
+    var d = stockToDate_(head[c3], date1904);
+    if (d) weekCols.push({ col: c3, date: d });
+  }
+  if (!weekCols.length) throw new Error('找不到「預計到店日（集雅社分配量）」欄位，庫存表格式可能已變更');
+
+  var all = stockReadCells_(sheetXml, shared, 0);
+  var items = [], seen = {};
+  for (var r2 = hr + 1; r2 < all.length; r2++) {
+    var rr = all[r2];
+    if (!rr) continue;
+    var model = String(rr[cols.model] == null ? '' : rr[cols.model]).trim();
+    if (!model || !SS_MODEL_RE.test(model) || seen[model]) continue;
+    seen[model] = true;
+    var st = cols.status == null || rr[cols.status] == null ? null : String(rr[cols.status]).trim().slice(0, 10) || null;
+    if (st && /\d/.test(st)) st = null;
+    items.push({
+      model: model,
+      status: st,
+      nextShip: cols.next == null ? null : stockToDate_(rr[cols.next], date1904),
+      arrivals: weekCols.map(function (w) {
+        var v = Number(rr[w.col]);
+        return isFinite(v) && v > 0 ? Math.min(100000, Math.round(v)) : 0;
+      }),
+    });
+  }
+  if (!items.length) throw new Error('第一個工作表沒有型號資料');
+  return { weekDates: weekCols.map(function (w) { return w.date; }), items: items };
+}
+
+function stockXmlText_(s) {
+  return s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, function (_, n) { return String.fromCharCode(Number(n)); })
+    .replace(/&#x([0-9a-f]+);/gi, function (_, n) { return String.fromCharCode(parseInt(n, 16)); })
+    .replace(/&amp;/g, '&');
+}
+function stockSharedStrings_(xml) {
+  var out = [];
+  var re = /<si\b[^>]*>([\s\S]*?)<\/si>/g, m;
+  while ((m = re.exec(xml))) {
+    var inner = m[1].replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
+    var t = '', tr = /<t\b[^>]*>([\s\S]*?)<\/t>/g, x;
+    while ((x = tr.exec(inner))) t += x[1];
+    out.push(stockXmlText_(t));
+  }
+  return out;
+}
+function stockColIndex_(ref) {
+  var letters = /^([A-Z]+)/.exec(ref)[1], n = 0;
+  for (var i = 0; i < letters.length; i++) n = n * 26 + (letters.charCodeAt(i) - 64);
+  return n - 1;
+}
+/** 讀取儲存格（公式取最後計算值）；maxRows > 0 時只讀前幾列 */
+function stockReadCells_(xml, shared, maxRows) {
+  var grid = [];
+  var rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g, rm;
+  while ((rm = rowRe.exec(xml))) {
+    var rn = /\br="(\d+)"/.exec(rm[1]);
+    var ri = rn ? Number(rn[1]) - 1 : grid.length;
+    if (maxRows && ri >= maxRows) break;
+    var cells = [];
+    var cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, cm;
+    while ((cm = cellRe.exec(rm[2] || ''))) {
+      var attrs = cm[1], inner = cm[2] || '';
+      var ref = /\br="([A-Z]+)\d+"/.exec(attrs);
+      if (!ref) continue;
+      var type = (/\bt="([^"]+)"/.exec(attrs) || [])[1] || 'n';
+      var v = /<v>([\s\S]*?)<\/v>/.exec(inner);
+      var val = null;
+      if (type === 's') val = v ? shared[Number(v[1])] : null;
+      else if (type === 'inlineStr') { var it = /<t\b[^>]*>([\s\S]*?)<\/t>/.exec(inner); val = it ? stockXmlText_(it[1]) : null; }
+      else if (type === 'str') val = v ? stockXmlText_(v[1]) : null;
+      else if (type === 'e') val = null;
+      else if (type === 'b') val = v ? v[1] === '1' : null;
+      else val = v ? Number(v[1]) : null;
+      cells[stockColIndex_(ref[1])] = val;
+    }
+    grid[ri] = cells;
+  }
+  return grid;
+}
+function stockMerges_(xml) {
+  var out = [], re = /<mergeCell\b[^>]*ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g, m;
+  while ((m = re.exec(xml))) out.push({ c1: stockColIndex_(m[1]), r1: Number(m[2]) - 1, c2: stockColIndex_(m[3]), r2: Number(m[4]) - 1 });
+  return out;
+}
+/** Excel 日期序號或文字日期 → yyyy-mm-dd；不是日期回傳 null */
+function stockToDate_(v, date1904) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') {
+    if (v < 30000 || v > 80000) return null;
+    var base = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+    return new Date(base + Math.round(v) * 86400000).toISOString().slice(0, 10);
+  }
+  var m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(String(v).trim());
+  if (!m) return null;
+  return m[1] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[3]).slice(-2);
+}

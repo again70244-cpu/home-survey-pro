@@ -46,7 +46,6 @@ export function LoginPage() {
       </form>
       <div className="mt-4 flex justify-between text-sm">
         <Link to="/forgot" className="glass inline-flex h-10 items-center justify-center rounded-full px-4 text-[14px] text-ink">忘記密碼？</Link>
-        <Link to="/signup" className="glass inline-flex h-10 items-center justify-center rounded-full px-4 text-[14px] text-ink font-medium">建立新帳號</Link>
       </div>
     </AuthLayout>
   )

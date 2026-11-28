@@ -1,0 +1,231 @@
+/**
+ * 集雅社到貨同步（Gmail 庫存表 → Apps Script → Edge Function → 資料庫）
+ * - Excel 只解析第一個工作表、只取白名單欄位；其他工作表的個資（收貨人、地址）絕不送出
+ * - Edge Function：簽章、白名單、格式驗證
+ * - 資料庫（本機 PostgreSQL 存在時）：只有白名單帳號能讀；一般帳號、匿名都讀不到；不能寫入
+ * 測試用 Excel 由程式產生（不放真實資料）
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { createHmac, randomUUID } from 'node:crypto'
+import vm from 'node:vm'
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
+import pg from 'pg'
+import { handle, validatePayload } from '../../supabase/functions/stock-sync/handler.ts'
+
+const SECRET = 'stock-secret-0123456789abcdef0123456789abcdef'
+const code = readFileSync(new URL('../../integrations/google-apps-script/StockSync.gs', import.meta.url), 'utf8')
+
+// ---- 產生測試用 .xlsx ----------------------------------------------------
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const colName = (i: number) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26) } return s }
+function makeXlsx(sheets: { name: string; rows: (string | number | null)[][]; merges?: string[] }[]) {
+  const shared: string[] = []
+  const si = (s: string) => { let i = shared.indexOf(s); if (i < 0) { shared.push(s); i = shared.length - 1 } return i }
+  const files: Record<string, Uint8Array> = {}
+  sheets.forEach((sh, n) => {
+    const rows = sh.rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
+      if (v === null || v === '') return ''
+      const ref = `${colName(ci)}${ri + 1}`
+      return typeof v === 'number' ? `<c r="${ref}"><f>SUM(1)</f><v>${v}</v></c>` : `<c r="${ref}" t="s"><v>${si(v)}</v></c>`
+    }).join('')}</row>`).join('')
+    const merges = sh.merges?.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''
+    files[`xl/worksheets/sheet${n + 1}.xml`] = strToU8(`<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData>${merges}</worksheet>`)
+  })
+  files['xl/workbook.xml'] = strToU8(`<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><workbookPr/><sheets>${sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`)
+  files['xl/_rels/workbook.xml.rels'] = strToU8(`<?xml version="1.0"?><Relationships>${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>`)
+  files['xl/sharedStrings.xml'] = strToU8(`<?xml version="1.0"?><sst>${shared.map((s) => `<si><t>${esc(s)}</t></si>`).join('')}</sst>`)
+  return zipSync(files)
+}
+const serial = (iso: string) => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000)
+
+const PII = ['王小明', '新北市板橋區測試路1號', '0912-345-678', '好市多']
+const MAIN = {
+  name: 'LG1121庫存表',
+  merges: ['F1:H1'],
+  rows: [
+    [null, null, null, '百貨', null, '預計到店日(預計集雅社分配量)', null, null, '好市多', '燦坤'],
+    ['型號', '狀態', '庫存', '百貨', '新下單預計可出貨日', serial('2026-11-28'), serial('2026-12-05'), serial('2026-12-12'), '好市多', '燦坤'],
+    ['55QNED86BTA', '暫停', 0, 68, serial('2026-12-05'), 0, 26, 23, 999, 888],
+    ['WD-S2220B', '正常', 12, 3, null, 5, 0, 0, 777, 666],
+    ['WD-S2220B', '正常', 1, 1, null, 9, 9, 9, 1, 1], // 重複型號：只取第一筆
+    ['LSN22DDHST', '停產', 0, 0, '2027/1/9', 0, 0, 2.4, 0, 0],
+    [null, null, 100, 200, null, 1, 2, 3, null, null], // 合計列（沒有型號）略過
+  ],
+}
+const ORDERS = { name: '訂單狀況', rows: [['Receiver Name', 'Receiver Address1', 'TEL'], [PII[0], PII[1], PII[2]]] }
+const ALLOC = { name: '分配量', rows: [['Sold-to Name', 'Model', 'Qty'], [PII[3], '55QNED86BTA', 500]] }
+
+// ---- 模擬 Apps Script 環境 ----------------------------------------------
+function makeEnv(opts: { xlsx?: Uint8Array; subject?: string; from?: string; fetchImpl?: (url: string, o: any) => { code: number; body: string } } = {}) {
+  const props = new Map<string, string>([['PRODUCT_SYNC_URL', 'https://x.supabase.co/functions/v1/product-sync'], ['PRODUCT_SYNC_SECRET', SECRET], ['STOCK_SYNC_SENDER', 'stock-sender@example.com']])
+  const read: string[] = []
+  const sent: { url: string; opts: any }[] = []
+  const blob = (name: string, data: Uint8Array) => ({ getName: () => name, getDataAsString: () => { read.push(name); return strFromU8(data) }, copyBlob() { return this }, bytes: data })
+  const att = blob('LG261121庫存表.xlsx', opts.xlsx ?? makeXlsx([MAIN, ORDERS, ALLOC]))
+  const msg = { getId: () => '18c0ffee0001abcd', getFrom: () => opts.from ?? 'Sender <Stock-Sender@example.com>', getSubject: () => opts.subject ?? 'LG261121庫存表', getDate: () => new Date('2026-11-21T12:30:00Z'), getAttachments: () => [att] }
+  const ctx: any = {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props.get(k) ?? null, setProperty: (k: string, v: string) => void props.set(k, v) }) },
+    GmailApp: { search: () => [{ getMessages: () => [msg] }] },
+    Utilities: {
+      unzip: (b: { bytes: Uint8Array }) => Object.entries(unzipSync(b.bytes)).map(([n, d]) => blob(n, d)),
+      getUuid: () => randomUUID(),
+      computeHmacSha256Signature: (m: string, k: string) => [...createHmac('sha256', k).update(m, 'utf8').digest()].map((x) => (x > 127 ? x - 256 : x)),
+      Charset: { UTF_8: 'UTF-8' },
+      formatDate: (d: Date) => d.toISOString().slice(0, 10),
+    },
+    UrlFetchApp: {
+      fetch: (url: string, o: any) => {
+        sent.push({ url, opts: o })
+        const r = opts.fetchImpl?.(url, o) ?? { code: 200, body: '{"status":"success"}' }
+        return { getResponseCode: () => r.code, getContentText: () => r.body }
+      },
+    },
+    ScriptApp: { getProjectTriggers: () => [], deleteTrigger: () => {}, newTrigger: () => ({ timeBased: () => ({ everyHours: () => ({ create: () => {} }) }) }) },
+    Logger: { log: () => {} },
+  }
+  vm.createContext(ctx)
+  vm.runInContext(code, ctx)
+  return { ctx, props, read, sent }
+}
+
+describe('StockSync.gs：解析每週庫存表', () => {
+  it('只取第一個工作表的白名單欄位，數值正確', () => {
+    const { ctx } = makeEnv()
+    const p = ctx.stockParseXlsx_({ bytes: makeXlsx([MAIN, ORDERS, ALLOC]) })
+    expect(p.weekDates).toEqual(['2026-11-28', '2026-12-05', '2026-12-12'])
+    expect(p.items).toEqual([
+      { model: '55QNED86BTA', status: '暫停', nextShip: '2026-12-05', arrivals: [0, 26, 23] },
+      { model: 'WD-S2220B', status: '正常', nextShip: null, arrivals: [5, 0, 0] },
+      { model: 'LSN22DDHST', status: '停產', nextShip: '2027-01-09', arrivals: [0, 0, 2] },
+    ])
+  })
+
+  it('其他工作表（收貨人、地址、其他通路）完全不讀取，送出的內容也沒有', () => {
+    const { ctx, read, sent } = makeEnv()
+    const r = ctx.stockSyncNow()
+    expect(r.results[0].code).toBe(200)
+    expect(read).not.toContain('xl/worksheets/sheet2.xml')
+    expect(read).not.toContain('xl/worksheets/sheet3.xml')
+    const body = sent[0].opts.payload as string
+    for (const s of PII) expect(body).not.toContain(s)
+    expect(body).not.toMatch(/999|888|777|666/) // 其他通路欄位的數字
+    const payload = JSON.parse(body)
+    expect(Object.keys(payload).sort()).toEqual(['items', 'message_id', 'received_at', 'report_date', 'week_dates'])
+    expect(payload.report_date).toBe('2026-11-21')
+    for (const it of payload.items) expect(Object.keys(it).sort()).toEqual(['arrivals', 'model', 'next_ship', 'status'])
+  })
+
+  it('簽章能通過 Edge Function 驗證；同一封信成功後不再重送', async () => {
+    let captured: any
+    const { ctx, sent } = makeEnv({ fetchImpl: (url, o) => { captured = o; return { code: 200, body: '{"status":"success"}' } } })
+    ctx.stockSyncNow()
+    expect(sent[0].url).toBe('https://x.supabase.co/functions/v1/stock-sync')
+    const calls: string[] = []
+    const fakeFetch = (async (u: string) => { calls.push(String(u)); return new Response('{"status":"success","items":3}', { status: 200 }) }) as typeof fetch
+    const req = new Request('https://x/stock-sync', { method: 'POST', headers: captured.headers, body: captured.payload })
+    const res = await handle(req, { PRODUCT_SYNC_SECRET: SECRET, SUPABASE_URL: 'https://db', SUPABASE_SERVICE_ROLE_KEY: 'sk' }, fakeFetch, Number(captured.headers['X-Sync-Timestamp']))
+    expect(res.status).toBe(200)
+    expect(calls).toEqual(['https://db/rest/v1/rpc/stock_apply_snapshot'])
+    ctx.stockSyncNow()
+    expect(sent.length).toBe(1)
+  })
+
+  it('沒設定寄件者 → 不搜尋任何信件', () => {
+    const { ctx, props, sent } = makeEnv()
+    props.delete('STOCK_SYNC_SENDER')
+    expect(ctx.stockSyncNow().results[0].error).toContain('STOCK_SYNC_SENDER')
+    expect(sent.length).toBe(0)
+  })
+
+  it('不是指定寄件者的信不處理', () => {
+    const { ctx, sent } = makeEnv({ from: 'someone@example.com' })
+    expect(ctx.stockSyncNow().checked).toBe(0)
+    expect(sent.length).toBe(0)
+  })
+
+  it('格式改變（找不到預計到店日）→ 不送出任何資料', () => {
+    const bad = { ...MAIN, merges: [], rows: [[null], ...MAIN.rows.slice(1)] }
+    const { ctx, sent, props } = makeEnv({ xlsx: makeXlsx([bad, ORDERS]) })
+    const r = ctx.stockSyncNow()
+    expect(sent.length).toBe(0)
+    expect(r.results[0].error).toContain('預計到店日')
+    expect(JSON.parse(props.get('STOCK_SYNC_DONE_IDS')!)).toEqual([]) // 下次仍會重試
+  })
+})
+
+describe('stock-sync Edge Function', () => {
+  const ok = { report_date: '2026-11-21', message_id: 'abcdef123456', received_at: '2026-11-21T12:30:00.000Z', week_dates: ['2026-11-28'], items: [{ model: 'WD-S2220B', status: '正常', next_ship: null, arrivals: [5] }] }
+  const env = { PRODUCT_SYNC_SECRET: SECRET, SUPABASE_URL: 'https://db', SUPABASE_SERVICE_ROLE_KEY: 'sk' }
+  const okFetch = (async () => new Response('{"status":"success"}', { status: 200 })) as unknown as typeof fetch
+  async function signed(body: string, opts: { prefix?: string; ts?: number; secret?: string } = {}) {
+    const ts = String(opts.ts ?? Date.now()); const rid = randomUUID().replace(/-/g, '')
+    const sig = createHmac('sha256', opts.secret ?? SECRET).update(`${opts.prefix ?? 'stock.'}${ts}.${rid}.${body}`).digest('hex')
+    return new Request('https://x/stock-sync', { method: 'POST', headers: { 'x-sync-timestamp': ts, 'x-sync-request-id': rid, 'x-sync-signature': sig }, body })
+  }
+  it('沒有簽章、簽章錯誤、過期、或用產品同步的簽章格式 → 401', async () => {
+    const body = JSON.stringify(ok)
+    expect((await handle(new Request('https://x', { method: 'POST', body }), env, okFetch)).status).toBe(401)
+    expect((await handle(await signed(body, { secret: 'wrong-secret-0123456789abcdef0123456789' }), env, okFetch)).status).toBe(401)
+    expect((await handle(await signed(body, { ts: Date.now() - 10 * 60 * 1000 }), env, okFetch)).status).toBe(401)
+    expect((await handle(await signed(body, { prefix: '' }), env, okFetch)).status).toBe(401)
+    expect((await handle(await signed(body), env, okFetch)).status).toBe(200)
+  })
+  it('出現白名單以外的欄位（例如收貨人、地址）→ 整批拒絕', async () => {
+    for (const bad of [
+      { ...ok, receiver: '王小明' },
+      { ...ok, items: [{ ...ok.items[0], address: '新北市' }] },
+      { ...ok, items: [{ ...ok.items[0], arrivals: [5, 6] }] },
+      { ...ok, items: [{ ...ok.items[0], arrivals: [-1] }] },
+      { ...ok, items: [{ ...ok.items[0], model: '<script>' }] },
+      { ...ok, items: [ok.items[0], ok.items[0]] },
+    ]) {
+      const res = await handle(await signed(JSON.stringify(bad)), env, okFetch)
+      expect(res.status).toBe(400)
+    }
+    expect(() => validatePayload(ok)).not.toThrow()
+  })
+})
+
+// ---- 資料庫（需要本機 PostgreSQL）-----------------------------------------
+const url = process.env.CATALOG_TEST_PG
+const d = url ? describe : describe.skip
+d('stock 資料表：權限與匯入', () => {
+  it('只有白名單帳號能讀；一般帳號、匿名讀不到也不能寫；同一封信不重複匯入', async () => {
+    const c = new pg.Client({ connectionString: url })
+    await c.connect()
+    try {
+      const reader = randomUUID(), other = randomUUID()
+      await c.query('insert into auth.users (id, email) values ($1, $2), ($3, $4)', [reader, `r-${reader}@t`, other, `o-${other}@t`])
+      await c.query('insert into public.stock_readers (user_id) values ($1)', [reader])
+      const mid = 'msg' + randomUUID().replace(/-/g, '')
+      const p = { ...validatePayload({ report_date: '2026-11-21', message_id: mid, received_at: null, week_dates: ['2026-11-28', '2026-12-05'], items: [{ model: 'TEST-' + mid.slice(0, 8), status: '正常', next_ship: '2026-12-05', arrivals: [3, 4] }] }), request_id: 'rid-' + mid }
+      await c.query('set role service_role')
+      expect((await c.query('select public.stock_apply_snapshot($1::jsonb) r', [JSON.stringify(p)])).rows[0].r.status).toBe('success')
+      expect((await c.query('select public.stock_apply_snapshot($1::jsonb) r', [JSON.stringify({ ...p, request_id: p.request_id + 'x' })])).rows[0].r.status).toBe('duplicate')
+      await c.query('reset role')
+      const as = async (uid: string | null, sql: string, args: unknown[] = []) => {
+        await c.query('begin')
+        try {
+          await c.query(`set local role ${uid ? 'authenticated' : 'anon'}`)
+          await c.query(`select set_config('request.jwt.claim.sub', $1, true)`, [uid ?? ''])
+          return (await c.query(sql, args)).rows
+        } finally { await c.query('rollback') }
+      }
+      const items = `select model_code, arrivals from public.stock_items where model_code = $1`
+      expect(await as(reader, items, [p.items[0].model])).toEqual([{ model_code: p.items[0].model, arrivals: [3, 4] }])
+      expect(await as(other, items, [p.items[0].model])).toEqual([])
+      await expect(as(null, items, [p.items[0].model])).rejects.toThrow(/permission denied/)
+      expect(await as(other, 'select * from public.stock_snapshots where message_id = $1', [mid])).toEqual([])
+      await expect(as(reader, `insert into public.stock_items (snapshot_id, model_code, arrivals) select id, 'X', '{1}' from public.stock_snapshots limit 1`)).rejects.toThrow(/permission denied/)
+      await expect(as(reader, `update public.stock_items set arrivals = '{0,0}'`)).rejects.toThrow(/permission denied/)
+      await expect(as(other, `insert into public.stock_readers (user_id) values ($1)`, [other])).rejects.toThrow(/permission denied/)
+      await expect(as(reader, `select public.stock_apply_snapshot('{}'::jsonb)`)).rejects.toThrow(/permission denied/)
+      expect(await as(other, 'select public.is_stock_reader() r')).toEqual([{ r: false }])
+      expect(await as(reader, 'select public.is_stock_reader() r')).toEqual([{ r: true }])
+    } finally {
+      await c.query('reset role').catch(() => {})
+      await c.end()
+    }
+  })
+})

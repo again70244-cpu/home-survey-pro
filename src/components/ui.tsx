@@ -118,9 +118,10 @@ export function TextButton({ children, className = '', ...rest }: ButtonHTMLAttr
 }
 
 /** 固定在底部的主要動作列 */
-export function BottomBar({ children }: { children: ReactNode }) {
+/** raised：頁面有底部分頁時，按鈕放在分頁上方 */
+export function BottomBar({ children, raised = false }: { children: ReactNode; raised?: boolean }) {
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3">
+    <div className={`pointer-events-none fixed inset-x-0 z-20 px-4 pt-3 ${raised ? 'bottom-16 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]' : 'bottom-0 pb-[calc(env(safe-area-inset-bottom)+1rem)]'}`}>
       <div className="pointer-events-auto mx-auto max-w-2xl">{children}</div>
     </div>
   )

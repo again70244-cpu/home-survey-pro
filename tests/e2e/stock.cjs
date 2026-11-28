@@ -1,0 +1,108 @@
+/**
+ * 集雅社到貨：底部分頁、到貨頁（圖表、搜尋、明細）、產品頁到貨卡片、權限與登出清除
+ * - 測試帳號 A 不在白名單：真實後端必須回「沒有權限」，且讀不到任何資料
+ * - 有權限的畫面用攔截的「假資料」測試（不使用真實庫存資料）
+ * 用法：node tests/e2e/stock.cjs <工作資料夾>
+ */
+const { chromium, devices } = require('playwright')
+const S = process.argv[2]; const URL = 'http://localhost:4174/'
+let ok = 0, bad = 0; const check = (c, m) => { c ? ok++ : bad++; console.log(c ? '✅' : '❌', m) }
+const until = async (fn, ms = 10000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 250)) } return false }
+const iso = (d) => d.toISOString().slice(0, 10)
+const day = (n) => iso(new Date(Date.now() + n * 86400000))
+async function login(p) {
+  await p.goto(URL); await p.getByLabel('Email').fill('hsp-test-a@example.com'); await p.getByLabel('密碼').fill(process.env.HSP_TEST_A_PW)
+  await p.getByRole('button', { name: '登入' }).click(); await p.getByRole('heading', { name: '場勘紀錄' }).waitFor({ timeout: 30000 })
+}
+const WEEKS = [day(4), day(11), day(18), day(25), day(32)]
+const FIX = [
+  { model_code: 'WD-S2220B', status: '正常', next_ship_date: null, arrivals: [5, 0, 12, 0, 1] },
+  { model_code: 'TEST-A100', status: '暫停', next_ship_date: day(20), arrivals: [0, 26, 0, 23, 21] },
+  { model_code: 'TEST-B200', status: '停產', next_ship_date: null, arrivals: [0, 0, 0, 0, 0] },
+  { model_code: 'LSU22DHST', status: '正常', next_ship_date: null, arrivals: [0, 0, 3, 0, 0] },
+  { model_code: 'LSN22DDHST', status: '暫停', next_ship_date: day(9), arrivals: [0, 13, 0, 0, 0] },
+]
+async function grant(ctx, reportDate) {
+  await ctx.route('**/rest/v1/rpc/is_stock_reader', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: 'true' }))
+  await ctx.route('**/rest/v1/stock_snapshots*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: '11111111-1111-1111-1111-111111111111', report_date: reportDate, week_dates: WEEKS }]) }))
+  await ctx.route('**/rest/v1/stock_items*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(FIX) }))
+}
+
+;(async () => {
+  const browser = await chromium.launch()
+
+  console.log('— 沒有權限的帳號（真實後端）')
+  {
+    const ctx = await browser.newContext({ ...devices['Pixel 7'] }); const p = await ctx.newPage()
+    await p.goto(URL); await p.getByLabel('Email').waitFor({ timeout: 30000 })
+    check(await p.getByText('建立新帳號').count() === 0, '登入頁沒有「建立新帳號」')
+    await p.goto(URL + '#/signup'); await p.waitForTimeout(500)
+    check(await p.getByRole('button', { name: '註冊' }).count() === 0, '直接開註冊網址也沒有註冊頁')
+    await login(p)
+    const tabs = p.getByRole('navigation', { name: '主選單' })
+    check(await tabs.getByRole('button').count() === 3, '底部有三個分頁：場勘、產品、到貨')
+    await tabs.getByRole('button', { name: '集雅社到貨' }).click()
+    check(await until(async () => (await p.getByTestId('stock-denied').count()) === 1, 20000), '測試帳號不在白名單 → 顯示沒有權限')
+    check(await p.getByTestId('stock-list').count() === 0, '不顯示任何到貨資料')
+    await ctx.close()
+  }
+
+  console.log('— 有權限（攔截的假資料）')
+  const ctx = await browser.newContext({ ...devices['Pixel 7'] }); await grant(ctx, day(-3))
+  const p = await ctx.newPage(); p.on('pageerror', (e) => console.log('[JS error]', e.message))
+  await login(p)
+  const tabs = p.getByRole('navigation', { name: '主選單' })
+  check(await p.getByRole('button', { name: '新增場勘' }).isVisible(), '場勘分頁：新增場勘按鈕在分頁上方，沒有被擋住')
+  const nb = await p.getByRole('button', { name: '新增場勘' }).boundingBox(), tb = await tabs.boundingBox()
+  check(nb.y + nb.height <= tb.y + 1, '新增場勘按鈕不與底部分頁重疊')
+  await tabs.getByRole('button', { name: '集雅社到貨' }).click()
+  await p.getByRole('heading', { name: '集雅社到貨' }).waitFor()
+  const list = p.getByTestId('stock-list')
+  check(await until(async () => (await list.locator('li').count()) === 4), '預設只列有到貨的型號（4 個，停產無到貨的不列）')
+  check((await list.locator('li').first().getAttribute('data-model')) === 'WD-S2220B', '依最快到貨排序：最近一週有到貨的排最前面')
+  check((await p.getByTestId('stock-total').innerText()) === '共 104 台', '總計：' + (await p.getByTestId('stock-total').innerText()))
+  const bars = await p.getByRole('region', { name: '各週到貨總量' }).locator('[data-week]').evaluateAll((es) => es.map((e) => Number(e.dataset.q)))
+  check(JSON.stringify(bars) === JSON.stringify([5, 39, 15, 23, 22]), '各週總量直條圖：' + JSON.stringify(bars))
+  check(await p.getByTestId('stock-stale').count() === 0, '3 天前的庫存表不提醒過期')
+  const a100 = list.locator('[data-model="TEST-A100"]')
+  check((await a100.innerText()).includes('暫停') && (await a100.innerText()).includes('最快'), '每列顯示狀態文字與最快到貨')
+  const cells = await a100.locator('[data-q]').evaluateAll((es) => es.map((e) => e.className.includes('bg-[#67e8f9]') ? 'on' : 'off'))
+  check(JSON.stringify(cells) === '["off","on","off","on","on"]', '格子：有到貨才亮 ' + JSON.stringify(cells))
+  await p.getByRole('button', { name: /^全部/ }).click()
+  check(await until(async () => (await list.locator('li').count()) === 5), '切換「全部」顯示 5 個型號')
+  await p.getByLabel('搜尋到貨型號').fill('s2220')
+  check(await until(async () => (await list.locator('li').count()) === 1), '搜尋 s2220 找到 WD-S2220B（不分大小寫、可省略連字號）')
+  await list.locator('li').first().getByRole('button').click()
+  const det = p.getByTestId('stock-detail')
+  check(await det.isVisible() && (await det.innerText()).includes('18 台'), '點一列：顯示直條圖與合計 18 台')
+  await p.getByLabel('搜尋到貨型號').fill('zzz')
+  check(await until(async () => (await p.getByText('庫存表中沒有「zzz」').count()) === 1), '搜尋不到時明確提示')
+  await p.screenshot({ path: S + '/stock-1.png', fullPage: true })
+
+  console.log('— 產品頁的到貨卡片')
+  await tabs.getByRole('button', { name: 'LG 產品知識庫' }).click()
+  await p.getByLabel('搜尋產品型號').fill('S2220B'); await p.getByText('WD-S2220B', { exact: true }).first().click({ timeout: 60000 })
+  const card = p.getByRole('region', { name: '集雅社到貨' })
+  check(await until(async () => (await card.count()) === 1, 15000) && (await card.innerText()).includes('最快'), '產品頁顯示該型號到貨')
+  check(await tabs.count() === 0, '產品細節頁隱藏底部分頁')
+  await p.goto(URL + '#/catalog'); await p.getByLabel('搜尋產品型號').fill('LSU22DHST'); await p.getByText(/^LSU22DHST\/LSN22DDHST/).first().click({ timeout: 60000 })
+  check(await until(async () => (await card.locator('[data-stock-model]').count()) === 2), '冷氣「室外機/室內機」各自顯示到貨')
+
+  console.log('— 登出清除到貨資料')
+  const cached = () => p.evaluate(() => new Promise((res) => { const r = indexedDB.open('home-survey-pro'); r.onsuccess = () => { const q = r.result.transaction('meta').objectStore('meta').get('stock:cache'); q.onsuccess = () => res(!!q.result) } }))
+  check(await cached(), '登入時有本機快取')
+  await p.goto(URL + '#/settings'); p.on('dialog', (d) => d.accept()); await p.getByRole('button', { name: '登出' }).click()
+  await p.getByLabel('Email').waitFor({ timeout: 20000 })
+  check(!(await cached()), '登出後本機不留到貨資料')
+  await ctx.close()
+
+  console.log('— 超過 8 天沒有新庫存表')
+  {
+    const c2 = await browser.newContext({ ...devices['Pixel 7'] }); await grant(c2, day(-10))
+    const q = await c2.newPage(); await login(q); await q.goto(URL + '#/stock')
+    check(await until(async () => (await q.getByTestId('stock-stale').count()) === 1), '顯示「已經 10 天沒有新的庫存表」提醒')
+    await c2.close()
+  }
+
+  console.log('\n結果：' + ok + ' 通過，' + bad + ' 失敗'); await browser.close(); process.exit(bad ? 1 : 0)
+})().catch((e) => { console.error('FAIL', e.message.split('\n').slice(0, 6).join('\n')); process.exit(1) })

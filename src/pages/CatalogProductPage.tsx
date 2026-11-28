@@ -7,6 +7,7 @@ import type { CatalogProduct } from '../catalog/types'
 import { Icon, IconButton, PageTitle, TopBar } from '../components/ui'
 import { ProductImage } from './CatalogPage'
 import { ImageViewer } from '../components/ImageViewer'
+import { StockCard } from '../components/StockCard'
 
 /** 規格表（場勘頁的產品快照也共用） */
 export function SpecTable({ p }: { p: Pick<CatalogProduct, 'install_extra'> & Partial<CatalogProduct> }) {
@@ -103,6 +104,8 @@ export function CatalogProductPage() {
             ))}
           </div>
         )}
+
+        <StockCard model={p.model_code} />
 
         <section className="glass-card my-3 p-5" aria-label="安裝資訊">
           <h2 className="mb-4 text-xs font-medium tracking-[0.18em] text-sub">安裝資訊</h2>
