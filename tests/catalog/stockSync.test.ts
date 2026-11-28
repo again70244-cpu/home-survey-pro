@@ -19,14 +19,14 @@ const code = readFileSync(new URL('../../integrations/google-apps-script/StockSy
 // ---- 產生測試用 .xlsx ----------------------------------------------------
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const colName = (i: number) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26) } return s }
-function makeXlsx(sheets: { name: string; rows: (string | number | null)[][]; merges?: string[] }[]) {
+function makeXlsx(sheets: { name: string; rows: (string | number | null)[][]; merges?: string[] }[], style: { prefix?: boolean; noRef?: boolean } = {}) {
   const shared: string[] = []
   const si = (s: string) => { let i = shared.indexOf(s); if (i < 0) { shared.push(s); i = shared.length - 1 } return i }
   const files: Record<string, Uint8Array> = {}
   sheets.forEach((sh, n) => {
     const rows = sh.rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
-      if (v === null || v === '') return ''
       const ref = `${colName(ci)}${ri + 1}`
+      if (v === null || v === '') return `<c r="${ref}"/>`
       return typeof v === 'number' ? `<c r="${ref}"><f>SUM(1)</f><v>${v}</v></c>` : `<c r="${ref}" t="s"><v>${si(v)}</v></c>`
     }).join('')}</row>`).join('')
     const merges = sh.merges?.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''
@@ -35,6 +35,13 @@ function makeXlsx(sheets: { name: string; rows: (string | number | null)[][]; me
   files['xl/workbook.xml'] = strToU8(`<?xml version="1.0"?><workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><workbookPr/><sheets>${sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`)
   files['xl/_rels/workbook.xml.rels'] = strToU8(`<?xml version="1.0"?><Relationships>${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}</Relationships>`)
   files['xl/sharedStrings.xml'] = strToU8(`<?xml version="1.0"?><sst>${shared.map((s) => `<si><t>${esc(s)}</t></si>`).join('')}</sst>`)
+  // 模擬其他系統產生的 Excel：標籤帶命名空間前綴、儲存格沒有座標
+  for (const [k, v] of Object.entries(files)) {
+    let x = strFromU8(v)
+    if (style.noRef && k.includes('worksheets')) x = x.replace(/<c r="[A-Z]+\d+"/g, '<c')
+    if (style.prefix) x = x.replace(/<(\/?)(?!\?)([A-Za-z])/g, '<$1x:$2')
+    files[k] = strToU8(x)
+  }
   return zipSync(files)
 }
 const serial = (iso: string) => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.UTC(1899, 11, 30)) / 86400000)
@@ -103,6 +110,26 @@ describe('StockSync.gs：解析每週庫存表', () => {
       { model: 'WD-S2220B', status: '正常', nextShip: null, arrivals: [5, 0, 0] },
       { model: 'LSN22DDHST', status: '停產', nextShip: '2027-01-09', arrivals: [0, 0, 2] },
     ])
+  })
+
+  it('系統產生的 Excel 格式（命名空間前綴、沒有儲存格座標、標題有空白）也能解析', () => {
+    const { ctx } = makeEnv()
+    const spaced = { ...MAIN, rows: [MAIN.rows[0], [' 型號 ', '狀 態', ...MAIN.rows[1].slice(2)], ...MAIN.rows.slice(2, 4)] }
+    const dense = { ...spaced, rows: spaced.rows.map((r) => r.map((v) => (v === null ? '' : v))) } // 沒有座標時不能跳格：空格以空字串補上
+    for (const style of [{ prefix: true }, { noRef: true }, { prefix: true, noRef: true }]) {
+      const z = makeXlsx([style.noRef ? dense : spaced, ORDERS], style)
+      const p = ctx.stockParseXlsx_({ bytes: z, setContentType(t: string) { (this as any).type = t; return this } })
+      expect(p.weekDates).toEqual(['2026-11-28', '2026-12-05', '2026-12-12'])
+      expect(p.items[0]).toEqual({ model: '55QNED86BTA', status: '暫停', nextShip: '2026-12-05', arrivals: [0, 26, 23] })
+    }
+  })
+
+  it('找不到標題時，錯誤訊息列出工作表名稱與前幾列（只記在 Apps Script，不送出）', () => {
+    const { ctx, sent } = makeEnv({ xlsx: makeXlsx([{ name: '其他表', rows: [['Model', 'Qty'], ['A1', 1]] }, ORDERS]) })
+    const r = ctx.stockSyncNow()
+    expect(sent.length).toBe(0)
+    expect(r.results[0].error).toContain('其他表')
+    expect(r.results[0].error).toContain('Model|Qty')
   })
 
   it('其他工作表（收貨人、地址、其他通路）完全不讀取，送出的內容也沒有', () => {

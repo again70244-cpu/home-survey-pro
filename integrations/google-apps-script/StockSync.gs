@@ -138,12 +138,14 @@ function stockParseXlsx_(blob) {
   // .xlsx 其實是 zip 檔；Utilities.unzip 只接受標示為 application/zip 的檔案
   var zip = typeof blob.setContentType === 'function' ? blob.setContentType('application/zip') : blob;
   Utilities.unzip(zip).forEach(function (b) { files[b.getName()] = b; });
-  var text = function (name) { var b = files[name] || files['/' + name]; return b ? b.getDataAsString('UTF-8') : null; };
+  // 有些系統產生的 Excel 標籤帶命名空間前綴（例如 <x:row>）：統一去掉前綴
+  var text = function (name) { var b = files[name] || files['/' + name]; return b ? b.getDataAsString('UTF-8').replace(/<(\/?)[A-Za-z_][\w.-]*:/g, '<$1') : null; };
 
   var wb = text('xl/workbook.xml');
   if (!wb) throw new Error('不是有效的 Excel 檔');
   var date1904 = /<workbookPr\b[^>]*date1904="(1|true)"/.test(wb);
-  var first = /<sheet\b[^>]*?r:id="([^"]+)"/.exec(wb);
+  var first = /<sheet\b[^>]*?\b(?:r:)?id="([^"]+)"/.exec(wb);
+  var firstName = (/<sheet\b[^>]*?\bname="([^"]*)"/.exec(wb) || [])[1] || '';
   if (!first) throw new Error('Excel 沒有工作表');
   var rels = text('xl/_rels/workbook.xml.rels') || '';
   var relRe = new RegExp('<Relationship\\b[^>]*?Id="' + first[1] + '"[^>]*?Target="([^"]+)"|<Relationship\\b[^>]*?Target="([^"]+)"[^>]*?Id="' + first[1] + '"');
@@ -159,12 +161,16 @@ function stockParseXlsx_(blob) {
   var hr = -1, cols = {};
   for (var r = 0; r < grid.length && hr < 0; r++) {
     var row = grid[r] || [];
-    for (var c = 0; c < row.length; c++) if (String(row[c] == null ? '' : row[c]).trim() === '型號') { hr = r; cols.model = c; break; }
+    for (var c = 0; c < row.length; c++) if (stockNorm_(row[c]) === '型號') { hr = r; cols.model = c; break; }
   }
-  if (hr < 0) throw new Error('第一個工作表找不到「型號」標題');
+  if (hr < 0) {
+    // 只記在 Apps Script 的執行記錄（不會送出）：方便判斷格式差在哪裡
+    var peek = grid.slice(0, 3).map(function (rw) { return (rw || []).slice(0, 8).map(function (v) { return String(v == null ? '' : v).slice(0, 12); }).join('|'); });
+    throw new Error('第一個工作表（' + stockXmlText_(firstName) + '）找不到「型號」標題；工作表：' + (wb.match(/<sheet\b[^>]*?\bname="([^"]*)"/g) || []).map(function (x) { return stockXmlText_(/name="([^"]*)"/.exec(x)[1]); }).join('、') + '；前幾列：' + peek.join(' / '));
+  }
   var head = grid[hr];
   for (var c2 = 0; c2 < head.length; c2++) {
-    var h = String(head[c2] == null ? '' : head[c2]).trim();
+    var h = stockNorm_(head[c2]);
     if (h === '狀態') cols.status = c2;
     if (h.indexOf('新下單預計可出貨日') >= 0) cols.next = c2;
   }
@@ -207,6 +213,9 @@ function stockParseXlsx_(blob) {
   return { weekDates: weekCols.map(function (w) { return w.date; }), items: items };
 }
 
+/** 比對標題用：去掉所有空白（含全形空白、換行） */
+function stockNorm_(v) { return String(v == null ? '' : v).replace(/[\s\u3000]/g, ''); }
+
 function stockXmlText_(s) {
   return s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'")
     .replace(/&#(\d+);/g, function (_, n) { return String.fromCharCode(Number(n)); })
@@ -238,21 +247,23 @@ function stockReadCells_(xml, shared, maxRows) {
     var ri = rn ? Number(rn[1]) - 1 : grid.length;
     if (maxRows && ri >= maxRows) break;
     var cells = [];
-    var cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, cm;
+    var cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, cm, next = 0;
     while ((cm = cellRe.exec(rm[2] || ''))) {
       var attrs = cm[1], inner = cm[2] || '';
-      var ref = /\br="([A-Z]+)\d+"/.exec(attrs);
-      if (!ref) continue;
+      var ref = /\br="([A-Z]+)\d*"/.exec(attrs);
+      var ci = ref ? stockColIndex_(ref[1]) : next; // 沒有座標的儲存格：依序排列
+      next = ci + 1;
       var type = (/\bt="([^"]+)"/.exec(attrs) || [])[1] || 'n';
       var v = /<v>([\s\S]*?)<\/v>/.exec(inner);
       var val = null;
       if (type === 's') val = v ? shared[Number(v[1])] : null;
-      else if (type === 'inlineStr') { var it = /<t\b[^>]*>([\s\S]*?)<\/t>/.exec(inner); val = it ? stockXmlText_(it[1]) : null; }
+      else if (type === 'inlineStr') { var ts = '', tr2 = /<t\b[^>]*>([\s\S]*?)<\/t>/g, it; while ((it = tr2.exec(inner))) ts += it[1]; val = stockXmlText_(ts); }
       else if (type === 'str') val = v ? stockXmlText_(v[1]) : null;
+      else if (type === 'd') val = v ? v[1] : null;
       else if (type === 'e') val = null;
       else if (type === 'b') val = v ? v[1] === '1' : null;
       else val = v ? Number(v[1]) : null;
-      cells[stockColIndex_(ref[1])] = val;
+      cells[ci] = val;
     }
     grid[ri] = cells;
   }
