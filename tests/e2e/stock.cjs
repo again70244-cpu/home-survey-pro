@@ -17,8 +17,8 @@ async function login(p) {
 const WEEKS = [day(4), day(11), day(18), day(25), day(32)]
 const FIX = [
   { model_code: 'WD-S2220B', status: '正常', next_ship_date: null, arrivals: [5, 0, 12, 0, 1] },
-  { model_code: 'TEST-A100', status: '暫停', next_ship_date: day(20), arrivals: [0, 26, 0, 23, 21] },
-  { model_code: 'TEST-B200', status: '停產', next_ship_date: null, arrivals: [0, 0, 0, 0, 0] },
+  { model_code: 'OLED65C6PTA', status: '暫停', next_ship_date: day(20), arrivals: [0, 26, 0, 23, 21] },
+  { model_code: 'DD181MWE0', status: '停產', next_ship_date: null, arrivals: [0, 0, 0, 0, 0] },
   { model_code: 'LSU22DHST', status: '正常', next_ship_date: null, arrivals: [0, 0, 3, 0, 0] },
   { model_code: 'LSN22DDHST', status: '暫停', next_ship_date: day(9), arrivals: [0, 13, 0, 0, 0] },
 ]
@@ -59,17 +59,28 @@ async function grant(ctx, reportDate) {
   await p.getByRole('heading', { name: '集雅社到貨' }).waitFor()
   const list = p.getByTestId('stock-list')
   check(await until(async () => (await list.locator('li').count()) === 4), '預設只列有到貨的型號（4 個，停產無到貨的不列）')
-  check((await list.locator('li').first().getAttribute('data-model')) === 'WD-S2220B', '依最快到貨排序：最近一週有到貨的排最前面')
+  const groups = await list.locator('[data-group]').evaluateAll((es) => es.map((e) => e.dataset.group))
+  check(JSON.stringify(groups) === '["tv","ac","washer"]', '依分類分組，順序固定（電視、冷氣、洗衣機）：' + JSON.stringify(groups))
+  check((await list.locator('[data-group="ac"] li').first().getAttribute('data-model')) === 'LSN22DDHST', '分類內依最快到貨排序')
+  check((await list.locator('[data-group="ac"] h3').innerText()).replace(/\s+/g, '') === '冷氣2款・共16台', '分組標題：款數與合計台數')
+  const chips = await p.getByRole('group', { name: '產品分類' }).getByRole('button').allInnerTexts()
+  check(JSON.stringify(chips) === '["所有分類 4","電視 1","冷氣 2","洗衣機 1"]', '分類按鈕只列有到貨的分類：' + JSON.stringify(chips))
+  await p.getByRole('group', { name: '產品分類' }).getByRole('button', { name: '冷氣 2' }).click()
+  check(await until(async () => (await list.locator('li').count()) === 2), '點「冷氣」只顯示冷氣 2 款')
+  check((await p.getByTestId('stock-total').innerText()) === '共 16 台' && (await p.getByRole('region', { name: '各週到貨總量' }).innerText()).includes('冷氣'), '圖表改為冷氣的各週總量')
+  await p.getByRole('group', { name: '產品分類' }).getByRole('button', { name: '所有分類 4' }).click()
+  await until(async () => (await list.locator('li').count()) === 4)
   check((await p.getByTestId('stock-total').innerText()) === '共 104 台', '總計：' + (await p.getByTestId('stock-total').innerText()))
   const bars = await p.getByRole('region', { name: '各週到貨總量' }).locator('[data-week]').evaluateAll((es) => es.map((e) => Number(e.dataset.q)))
   check(JSON.stringify(bars) === JSON.stringify([5, 39, 15, 23, 22]), '各週總量直條圖：' + JSON.stringify(bars))
   check(await p.getByTestId('stock-stale').count() === 0, '3 天前的庫存表不提醒過期')
-  const a100 = list.locator('[data-model="TEST-A100"]')
+  const a100 = list.locator('[data-model="OLED65C6PTA"]')
   check((await a100.innerText()).includes('暫停') && (await a100.innerText()).includes('最快'), '每列顯示狀態文字與最快到貨')
   const cells = await a100.locator('[data-q]').evaluateAll((es) => es.map((e) => e.className.includes('bg-[#67e8f9]') ? 'on' : 'off'))
   check(JSON.stringify(cells) === '["off","on","off","on","on"]', '格子：有到貨才亮 ' + JSON.stringify(cells))
   await p.getByRole('button', { name: /^全部/ }).click()
   check(await until(async () => (await list.locator('li').count()) === 5), '切換「全部」顯示 5 個型號')
+  check(await p.getByRole('group', { name: '產品分類' }).getByRole('button', { name: '除濕機 1' }).count() === 1, '「全部」範圍出現沒有到貨的除濕機分類')
   await p.getByLabel('搜尋到貨型號').fill('s2220')
   check(await until(async () => (await list.locator('li').count()) === 1), '搜尋 s2220 找到 WD-S2220B（不分大小寫、可省略連字號）')
   await list.locator('li').first().getByRole('button').click()

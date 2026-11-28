@@ -1,6 +1,6 @@
 /**
  * 集雅社到貨：每週庫存表的「預計到店日（集雅社分配量）」
- * 上方：未來幾週的到貨總量；下方：每個型號一列，格子越亮代表到貨越多；點一列看直條圖
+ * 分類按鈕（電視、冷氣、除濕機…）→ 該分類各週到貨總量 → 依分類分組的型號清單（格子越亮到貨越多；點一列看直條圖）
  */
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -9,6 +9,7 @@ import { useUserId } from '../auth/AuthProvider'
 import { PageTitle, TextButton, TextInput, TopBar, Icon } from '../components/ui'
 import { useNavigate } from 'react-router-dom'
 import { HeatCell, StatusChip, WeekBars } from '../components/StockCharts'
+import { CATEGORY_LABEL, CATEGORY_ORDER, stockCategory, type StockCategory } from '../stock/categories'
 import { daysSince, firstArrival, modelKey, refreshStock, shortDate, STALE_DAYS, total, useStock, useStockPhase, type StockRow } from '../stock/stock'
 
 export function StockPage() {
@@ -19,13 +20,14 @@ export function StockPage() {
   const [q, setQ] = useState('')
   const [all, setAll] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
+  const [cat, setCat] = useState<StockCategory | 'all'>('all')
 
-  // 產品知識庫的名稱（冷氣「室外機/室內機」拆開對應）
-  const names = useLiveQuery(async () => {
-    const m = new Map<string, string>()
+  // 產品知識庫的名稱與分類（冷氣「室外機/室內機」拆開對應）
+  const catalog = useLiveQuery(async () => {
+    const m = new Map<string, { name: string | null; category: string | null }>()
     for (const p of await db.catalog_products.toArray()) {
-      if (!p.is_active || !p.display_name) continue
-      for (const part of p.model_code.split('/')) m.set(modelKey(part), p.display_name)
+      if (!p.is_active) continue
+      for (const part of p.model_code.split('/')) m.set(modelKey(part), { name: p.display_name ?? null, category: p.category ?? null })
     }
     return m
   }, [])
@@ -34,14 +36,32 @@ export function StockPage() {
   const weeks = data?.weekDates ?? []
   const incoming = useMemo(() => items.filter((r) => total(r) > 0), [items])
   const key = modelKey(q)
+  const catOf = useMemo(() => {
+    const m = new Map<string, StockCategory>()
+    for (const r of items) m.set(r.model, stockCategory(r.model, catalog?.get(modelKey(r.model))?.category))
+    return m
+  }, [items, catalog])
+  // 先依搜尋／範圍篩選，再算各分類數量；選了分類只看該分類
+  const base = useMemo(() => (key ? items.filter((r) => modelKey(r.model).includes(key)) : all ? items : incoming), [items, incoming, key, all])
+  const counts = useMemo(() => {
+    const c = new Map<StockCategory, number>()
+    for (const r of base) c.set(catOf.get(r.model)!, (c.get(catOf.get(r.model)!) ?? 0) + 1)
+    return c
+  }, [base, catOf])
+  const activeCat = cat !== 'all' && counts.has(cat) ? cat : 'all'
   const list = useMemo(() => {
-    const base = key ? items.filter((r) => modelKey(r.model).includes(key)) : all ? items : incoming
-    return [...base].sort((a, b) => {
+    const xs = activeCat === 'all' ? base : base.filter((r) => catOf.get(r.model) === activeCat)
+    return [...xs].sort((a, b) => {
       const fa = firstArrival(a), fb = firstArrival(b)
       if ((fa < 0) !== (fb < 0)) return fa < 0 ? 1 : -1
       return fa - fb || (b.arrivals[fa] ?? 0) - (a.arrivals[fb] ?? 0) || a.model.localeCompare(b.model)
     })
-  }, [items, incoming, key, all])
+  }, [base, activeCat, catOf])
+  // 「全部」時依分類分組（分類順序固定）
+  const groups = useMemo(
+    () => CATEGORY_ORDER.map((c) => ({ cat: c, rows: list.filter((r) => catOf.get(r.model) === c) })).filter((g) => g.rows.length),
+    [list, catOf],
+  )
   const weekTotals = weeks.map((_, i) => list.reduce((s, r) => s + (r.arrivals[i] ?? 0), 0))
   const max = Math.max(1, ...list.flatMap((r) => r.arrivals))
   const stale = data?.reportDate ? daysSince(data.reportDate) > STALE_DAYS : false
@@ -77,21 +97,28 @@ export function StockPage() {
                   <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="輸入型號，例如 S2220" aria-label="搜尋到貨型號" className="pl-11" autoCapitalize="characters" autoCorrect="off" />
                 </div>
 
-                <section className="glass-card mt-3 p-5" aria-label="各週到貨總量">
-                  <div className="flex items-baseline justify-between">
-                    <h2 className="text-[13px] tracking-[0.12em] text-sub">{key ? '搜尋結果' : all ? '全部型號' : '有到貨的型號'}・各週預計到店（台）</h2>
-                    <span className="text-[13px] tabular-nums text-ink" data-testid="stock-total">共 {weekTotals.reduce((a, b) => a + b, 0)} 台</span>
-                  </div>
-                  <WeekBars weekDates={weeks} values={weekTotals} label="各週到貨總量" />
-                </section>
-
                 {!key && (
-                  <div className="mt-4 flex gap-2" role="group" aria-label="顯示範圍">
+                  <div className="mt-3 flex gap-2" role="group" aria-label="顯示範圍">
                     {([[false, `有到貨 ${incoming.length}`], [true, `全部 ${items.length}`]] as const).map(([v, label]) => (
                       <button key={label} type="button" aria-pressed={all === v} onClick={() => setAll(v)} className={`h-10 rounded-full px-4 text-[14px] transition-colors duration-500 ${all === v ? 'glass-dark' : 'glass text-ink'}`}>{label}</button>
                     ))}
                   </div>
                 )}
+
+                {/* 分類：只顯示有型號的分類，數字是型號數 */}
+                <div className="-mx-6 mt-3 flex gap-2 overflow-x-auto px-6 pb-1" role="group" aria-label="產品分類">
+                  {([['all', `所有分類 ${base.length}`], ...CATEGORY_ORDER.filter((c) => counts.has(c)).map((c) => [c, `${CATEGORY_LABEL[c]} ${counts.get(c)}`])] as [StockCategory | 'all', string][]).map(([c, label]) => (
+                    <button key={c} type="button" data-cat={c} aria-pressed={activeCat === c} onClick={() => { setCat(c); setOpen(null) }} className={`h-10 shrink-0 rounded-full px-4 text-[14px] transition-colors duration-500 ${activeCat === c ? 'glass-dark' : 'glass text-ink'}`}>{label}</button>
+                  ))}
+                </div>
+
+                <section className="glass-card mt-3 p-5" aria-label="各週到貨總量">
+                  <div className="flex items-baseline justify-between">
+                    <h2 className="text-[13px] tracking-[0.12em] text-sub">{activeCat !== 'all' ? CATEGORY_LABEL[activeCat] : key ? '搜尋結果' : all ? '全部型號' : '有到貨的型號'}・各週預計到店（台）</h2>
+                    <span className="text-[13px] tabular-nums text-ink" data-testid="stock-total">共 {weekTotals.reduce((a, b) => a + b, 0)} 台</span>
+                  </div>
+                  <WeekBars weekDates={weeks} values={weekTotals} label="各週到貨總量" />
+                </section>
 
                 {/* 週別表頭（下方每列格子對齊） */}
                 <div className="sticky top-0 z-10 -mx-2 mt-3 bg-canvas/90 px-2 pb-2 pt-2 backdrop-blur" aria-hidden>
@@ -101,9 +128,21 @@ export function StockPage() {
                   </div>
                 </div>
 
-                <ul className="space-y-1.5" aria-label="型號到貨清單" data-testid="stock-list">
-                  {list.map((r) => <Row key={r.model} r={r} weeks={weeks} max={max} name={names?.get(modelKey(r.model)) ?? null} open={open === r.model} onToggle={() => setOpen(open === r.model ? null : r.model)} />)}
-                </ul>
+                <div data-testid="stock-list">
+                  {groups.map((g) => (
+                    <section key={g.cat} className="mb-4" aria-label={`${CATEGORY_LABEL[g.cat]}到貨`} data-group={g.cat}>
+                      {activeCat === 'all' && (
+                        <h3 className="mb-1.5 flex items-baseline justify-between px-1">
+                          <span className="text-[15px] text-ink">{CATEGORY_LABEL[g.cat]}</span>
+                          <span className="text-[12px] tabular-nums text-sub">{g.rows.length} 款・共 {g.rows.reduce((n, r) => n + total(r), 0)} 台</span>
+                        </h3>
+                      )}
+                      <ul className="space-y-1.5">
+                        {g.rows.map((r) => <Row key={r.model} r={r} weeks={weeks} max={max} name={catalog?.get(modelKey(r.model))?.name ?? null} open={open === r.model} onToggle={() => setOpen(open === r.model ? null : r.model)} />)}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
                 {list.length === 0 && <p className="py-10 text-center text-sub">{key ? `庫存表中沒有「${q.trim()}」` : '未來幾週沒有預計到貨'}</p>}
 
                 <p className="mt-6 text-center text-[12px] leading-relaxed text-sub">

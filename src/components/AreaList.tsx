@@ -151,7 +151,7 @@ export function AreaList({ surveyId, sum }: { surveyId: string; sum: SurveySumma
           </button>
         )}
       </div>
-      {compact ? (
+      {fieldMode === undefined ? null /* 還在判斷是否有現場拍攝：先不顯示，避免先展開再收起的閃爍 */ : compact ? (
         <ul className="glass-card my-3 px-4" aria-label="場勘區域清單">
           {list.map((s, i) => {
             const a = s.area
