@@ -64,13 +64,14 @@ const ORDERS = { name: '訂單狀況', rows: [['Receiver Name', 'Receiver Addres
 const ALLOC = { name: '分配量', rows: [['Sold-to Name', 'Model', 'Qty'], [PII[3], '55QNED86BTA', 500]] }
 
 // ---- 模擬 Apps Script 環境 ----------------------------------------------
-function makeEnv(opts: { xlsx?: Uint8Array; subject?: string; from?: string; extra?: { id: string; subject: string; date: string }[]; fetchImpl?: (url: string, o: any) => { code: number; body: string } } = {}) {
+function makeEnv(opts: { attachments?: { name: string; xlsx: Uint8Array }[]; xlsx?: Uint8Array; subject?: string; from?: string; extra?: { id: string; subject: string; date: string }[]; fetchImpl?: (url: string, o: any) => { code: number; body: string } } = {}) {
   const props = new Map<string, string>([['PRODUCT_SYNC_URL', 'https://x.supabase.co/functions/v1/product-sync'], ['PRODUCT_SYNC_SECRET', SECRET], ['STOCK_SYNC_SENDER', 'stock-sender@example.com']])
   const read: string[] = []
   const sent: { url: string; opts: any }[] = []
   const blob = (name: string, data: Uint8Array) => ({ getName: () => name, getDataAsString: () => { read.push(name); return strFromU8(data) }, copyBlob() { return this }, setContentType(t: string) { (this as any).type = t; return this }, bytes: data, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' as string })
   const att = blob('LG261121庫存表.xlsx', opts.xlsx ?? makeXlsx([MAIN, ORDERS, ALLOC]))
-  const msg = { getId: () => '18c0ffee0001abcd', getFrom: () => opts.from ?? 'Sender <Stock-Sender@example.com>', getSubject: () => opts.subject ?? 'LG261121庫存表', getDate: () => new Date('2026-11-21T12:30:00Z'), getAttachments: () => [att] }
+  const atts = opts.attachments ? opts.attachments.map((x) => blob(x.name, x.xlsx)) : [att]
+  const msg = { getId: () => '18c0ffee0001abcd', getFrom: () => opts.from ?? 'Sender <Stock-Sender@example.com>', getSubject: () => opts.subject ?? 'LG261121庫存表', getDate: () => new Date('2026-11-21T12:30:00Z'), getAttachments: () => atts }
   const ctx: any = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props.get(k) ?? null, setProperty: (k: string, v: string) => void props.set(k, v) }) },
     GmailApp: { search: () => [{ getMessages: () => [...(opts.extra ?? []).map((x) => ({ ...msg, getId: () => x.id, getSubject: () => x.subject, getDate: () => new Date(x.date), getAttachments: () => { read.push('attachment:' + x.id); return [att] } })), msg] }] },
@@ -181,6 +182,22 @@ describe('StockSync.gs：解析每週庫存表', () => {
     expect(JSON.parse(props.get('STOCK_SYNC_DONE_IDS')!).sort()).toEqual(['18c0ffee0001abcd', 'older000001', 'older000002'])
     ctx.stockSyncNow()
     expect(sent.length).toBe(1)
+  })
+
+  it('信裡有好幾個 Excel（例如商品資料表）：找出真正的庫存表', () => {
+    const product = makeXlsx([{ name: 'GN-HL46MPSB', rows: [['商品資料表'], ['', '', 'GN-HL46MPSB']] }])
+    const pdf = { name: '說明.pdf', xlsx: new Uint8Array([1]) }
+    for (const order of [
+      [{ name: 'GN-HL46MPSB.xlsx', xlsx: product }, pdf, { name: 'LG261121庫存表.xlsx', xlsx: makeXlsx([MAIN, ORDERS]) }],
+      [{ name: 'GN-HL46MPSB.xlsx', xlsx: product }, { name: 'data.xlsx', xlsx: makeXlsx([MAIN, ORDERS]) }], // 檔名認不出來：逐一嘗試
+    ]) {
+      const { ctx, sent } = makeEnv({ attachments: order })
+      expect(ctx.stockSyncNow().results[0].code).toBe(200)
+      expect(JSON.parse(sent[0].opts.payload).items[0].model).toBe('55QNED86BTA')
+    }
+    const { ctx, sent } = makeEnv({ attachments: [{ name: 'GN-HL46MPSB.xlsx', xlsx: product }] })
+    expect(ctx.stockSyncNow().results[0].error).toContain('附件中沒有庫存表')
+    expect(sent.length).toBe(0)
   })
 
   it('不是指定寄件者的信不處理', () => {

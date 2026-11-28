@@ -77,9 +77,7 @@ function stockSyncRun_() {
   if (latest && done.indexOf(latest.getId()) < 0) {
     var r;
     try {
-      var att = latest.getAttachments().filter(function (a) { return /\.xlsx$/i.test(a.getName()); })[0];
-      if (!att) throw new Error('找不到 .xlsx 附件');
-      var parsed = stockParseXlsx_(att.copyBlob());
+      var parsed = stockPickAttachment_(latest.getAttachments());
       var payload = stockBuildPayload_(parsed, latest.getSubject(), latest.getDate(), latest.getId());
       r = stockSend_(payload);
       if (r.code === 200) msgs.forEach(function (m) { if (done.indexOf(m.getId()) < 0) done.push(m.getId()); });
@@ -111,6 +109,22 @@ function stockSend_(payload) {
   var json = null;
   try { json = JSON.parse(text); } catch (e) { /* 非 JSON */ }
   return { code: res.getResponseCode(), body: json || text.slice(0, 300), items: payload.items.length, report_date: payload.report_date };
+}
+
+/**
+ * 信裡可能有好幾個 Excel（例如商品資料表）：檔名含「庫存」的優先，
+ * 其餘依序嘗試，採用第一個有「型號」與「預計到店日（集雅社）」欄位的檔案
+ */
+function stockPickAttachment_(atts) {
+  var xs = atts.filter(function (a) { return /\.xlsx$/i.test(a.getName()); });
+  if (!xs.length) throw new Error('找不到 .xlsx 附件');
+  xs.sort(function (a, b) { return (/庫存/.test(b.getName()) ? 1 : 0) - (/庫存/.test(a.getName()) ? 1 : 0); });
+  var errors = [];
+  for (var i = 0; i < xs.length; i++) {
+    try { return stockParseXlsx_(xs[i].copyBlob()); }
+    catch (e) { errors.push(xs[i].getName() + '：' + String(e && e.message || e)); }
+  }
+  throw new Error('附件中沒有庫存表（共 ' + xs.length + ' 個 Excel）｜' + errors.join('｜').slice(0, 1500));
 }
 
 // ---------------------------------------------------------------------------
