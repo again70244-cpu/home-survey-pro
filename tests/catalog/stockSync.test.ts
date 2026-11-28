@@ -57,7 +57,7 @@ const ORDERS = { name: '訂單狀況', rows: [['Receiver Name', 'Receiver Addres
 const ALLOC = { name: '分配量', rows: [['Sold-to Name', 'Model', 'Qty'], [PII[3], '55QNED86BTA', 500]] }
 
 // ---- 模擬 Apps Script 環境 ----------------------------------------------
-function makeEnv(opts: { xlsx?: Uint8Array; subject?: string; from?: string; fetchImpl?: (url: string, o: any) => { code: number; body: string } } = {}) {
+function makeEnv(opts: { xlsx?: Uint8Array; subject?: string; from?: string; extra?: { id: string; subject: string; date: string }[]; fetchImpl?: (url: string, o: any) => { code: number; body: string } } = {}) {
   const props = new Map<string, string>([['PRODUCT_SYNC_URL', 'https://x.supabase.co/functions/v1/product-sync'], ['PRODUCT_SYNC_SECRET', SECRET], ['STOCK_SYNC_SENDER', 'stock-sender@example.com']])
   const read: string[] = []
   const sent: { url: string; opts: any }[] = []
@@ -66,7 +66,7 @@ function makeEnv(opts: { xlsx?: Uint8Array; subject?: string; from?: string; fet
   const msg = { getId: () => '18c0ffee0001abcd', getFrom: () => opts.from ?? 'Sender <Stock-Sender@example.com>', getSubject: () => opts.subject ?? 'LG261121庫存表', getDate: () => new Date('2026-11-21T12:30:00Z'), getAttachments: () => [att] }
   const ctx: any = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props.get(k) ?? null, setProperty: (k: string, v: string) => void props.set(k, v) }) },
-    GmailApp: { search: () => [{ getMessages: () => [msg] }] },
+    GmailApp: { search: () => [{ getMessages: () => [...(opts.extra ?? []).map((x) => ({ ...msg, getId: () => x.id, getSubject: () => x.subject, getDate: () => new Date(x.date), getAttachments: () => { read.push('attachment:' + x.id); return [att] } })), msg] }] },
     Utilities: {
       // 和真正的 Apps Script 一樣：只接受 application/zip
       unzip: (b: { bytes: Uint8Array; type?: string }) => {
@@ -142,9 +142,23 @@ describe('StockSync.gs：解析每週庫存表', () => {
     expect(sent.length).toBe(0)
   })
 
+  it('只採用最近一封庫存表；較舊的信不解析、不送出，之後也不再處理', () => {
+    const extra = [{ id: 'older000001', subject: 'LG261107庫存表', date: '2026-11-07T12:30:00Z' }, { id: 'older000002', subject: 'LG261114庫存表', date: '2026-11-14T12:30:00Z' }]
+    const { ctx, sent, read, props } = makeEnv({ extra })
+    const r = ctx.stockSyncNow()
+    expect(r.found).toBe(3)
+    expect(r.latest).toBe('LG261121庫存表')
+    expect(sent.length).toBe(1)
+    expect(JSON.parse(sent[0].opts.payload).report_date).toBe('2026-11-21')
+    expect(read.filter((x) => x.startsWith('attachment:'))).toEqual([])
+    expect(JSON.parse(props.get('STOCK_SYNC_DONE_IDS')!).sort()).toEqual(['18c0ffee0001abcd', 'older000001', 'older000002'])
+    ctx.stockSyncNow()
+    expect(sent.length).toBe(1)
+  })
+
   it('不是指定寄件者的信不處理', () => {
     const { ctx, sent } = makeEnv({ from: 'someone@example.com' })
-    expect(ctx.stockSyncNow().checked).toBe(0)
+    expect(ctx.stockSyncNow().found).toBe(0)
     expect(sent.length).toBe(0)
   })
 
@@ -199,6 +213,7 @@ d('stock 資料表：權限與匯入', () => {
     const c = new pg.Client({ connectionString: url })
     await c.connect()
     try {
+      await c.query('delete from public.stock_snapshots') // 本機測試資料庫：清掉上次測試留下的庫存表
       const reader = randomUUID(), other = randomUUID()
       await c.query('insert into auth.users (id, email) values ($1, $2), ($3, $4)', [reader, `r-${reader}@t`, other, `o-${other}@t`])
       await c.query('insert into public.stock_readers (user_id) values ($1)', [reader])
@@ -207,6 +222,14 @@ d('stock 資料表：權限與匯入', () => {
       await c.query('set role service_role')
       expect((await c.query('select public.stock_apply_snapshot($1::jsonb) r', [JSON.stringify(p)])).rows[0].r.status).toBe('success')
       expect((await c.query('select public.stock_apply_snapshot($1::jsonb) r', [JSON.stringify({ ...p, request_id: p.request_id + 'x' })])).rows[0].r.status).toBe('duplicate')
+      // 只保留最近一份：較舊的不匯入；較新的匯入後刪除舊的
+      const older = { ...p, message_id: mid + 'old', request_id: p.request_id + 'old', report_date: '2026-11-14' }
+      expect((await c.query('select public.stock_apply_snapshot($1::jsonb) r', [JSON.stringify(older)])).rows[0].r.status).toBe('older')
+      const newer = { ...p, message_id: mid + 'new', request_id: p.request_id + 'new', report_date: '2026-11-28' }
+      expect((await c.query('select public.stock_apply_snapshot($1::jsonb) r', [JSON.stringify(newer)])).rows[0].r.status).toBe('success')
+      await c.query('reset role')
+      expect((await c.query('select report_date::text d from public.stock_snapshots')).rows).toEqual([{ d: '2026-11-28' }])
+      expect((await c.query('select count(*)::int n from public.stock_items')).rows[0].n).toBe(1)
       await c.query('reset role')
       const as = async (uid: string | null, sql: string, args: unknown[] = []) => {
         await c.query('begin')

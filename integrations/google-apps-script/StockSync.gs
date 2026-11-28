@@ -6,6 +6,7 @@
  *   專案設定 → 指令碼屬性 新增 STOCK_SYNC_SENDER = 庫存表寄件者的 Email（寄件者不寫在程式碼裡）
  *   選擇函式 stockSyncSetup → 執行 → 授權（會要求讀取 Gmail：用來找每週的庫存表附件）
  *   之後每 6 小時自動檢查一次；也可以手動執行 stockSyncNow
+ *   每次只採用「最近一封」庫存表，較舊的信不處理
  *
  * 安全
  * - 只找指定寄件者（指令碼屬性 STOCK_SYNC_SENDER）、主旨含「庫存表」的信件附件
@@ -54,11 +55,11 @@ function stockSyncUrl_() {
   return p ? p.replace(/product-sync\/?$/, 'stock-sync') : null;
 }
 
-/** 找出還沒匯入的庫存表信件，依日期由舊到新逐封匯入 */
+/** 找出最近一封庫存表；還沒匯入過才匯入 */
 function stockSyncRun_() {
   var props = PropertiesService.getScriptProperties();
   var sender = stockSender_();
-  if (!sender) return { at: new Date().toISOString(), checked: 0, results: [{ code: 0, error: '尚未設定 STOCK_SYNC_SENDER' }] };
+  if (!sender) return { at: new Date().toISOString(), found: 0, results: [{ code: 0, error: '尚未設定 STOCK_SYNC_SENDER' }] };
   var done = JSON.parse(props.getProperty(SS_DONE_KEY) || '[]');
   var results = [];
   var msgs = [];
@@ -67,28 +68,29 @@ function stockSyncRun_() {
       var from = String(m.getFrom() || '').toLowerCase();
       if (from.indexOf(sender) < 0) return;
       if (String(m.getSubject() || '').indexOf(SS_SUBJECT_KEYWORD) < 0) return;
-      if (done.indexOf(m.getId()) >= 0) return;
       msgs.push(m);
     });
   });
-  msgs.sort(function (a, b) { return a.getDate().getTime() - b.getDate().getTime(); });
-  msgs.forEach(function (m) {
+  // 只用「最近一封」庫存表；較舊的信一律略過（不解析、不送出）
+  msgs.sort(function (a, b) { return b.getDate().getTime() - a.getDate().getTime(); });
+  var latest = msgs[0];
+  if (latest && done.indexOf(latest.getId()) < 0) {
     var r;
     try {
-      var att = m.getAttachments().filter(function (a) { return /\.xlsx$/i.test(a.getName()); })[0];
+      var att = latest.getAttachments().filter(function (a) { return /\.xlsx$/i.test(a.getName()); })[0];
       if (!att) throw new Error('找不到 .xlsx 附件');
       var parsed = stockParseXlsx_(att.copyBlob());
-      var payload = stockBuildPayload_(parsed, m.getSubject(), m.getDate(), m.getId());
+      var payload = stockBuildPayload_(parsed, latest.getSubject(), latest.getDate(), latest.getId());
       r = stockSend_(payload);
-      if (r.code === 200) done.push(m.getId());
+      if (r.code === 200) msgs.forEach(function (m) { if (done.indexOf(m.getId()) < 0) done.push(m.getId()); });
     } catch (e) {
       r = { code: 0, error: String(e && e.message || e) };
     }
-    r.subject = m.getSubject();
+    r.subject = latest.getSubject();
     results.push(r);
-  });
+  }
   props.setProperty(SS_DONE_KEY, JSON.stringify(done.slice(-40)));
-  var summary = { at: new Date().toISOString(), checked: msgs.length, results: results };
+  var summary = { at: new Date().toISOString(), found: msgs.length, latest: latest ? latest.getSubject() : null, results: results };
   props.setProperty(SS_LAST_KEY, JSON.stringify(summary).slice(0, 8000));
   return summary;
 }
