@@ -25,11 +25,12 @@ async function loadBitmap(file: Blob): Promise<ImageBitmap | HTMLImageElement> {
   }
 }
 
-export async function compressImage(file: Blob): Promise<Compressed> {
+/** maxEdge／quality 可調：產品圖片（規格表常有小字）用較大的長邊 */
+export async function compressImage(file: Blob, maxEdge = MAX_EDGE, quality = QUALITY): Promise<Compressed> {
   const src = await loadBitmap(file)
   const w0 = 'naturalWidth' in src ? src.naturalWidth : src.width
   const h0 = 'naturalHeight' in src ? src.naturalHeight : src.height
-  const scale = Math.min(1, MAX_EDGE / Math.max(w0, h0))
+  const scale = Math.min(1, maxEdge / Math.max(w0, h0))
   const width = Math.round(w0 * scale)
   const height = Math.round(h0 * scale)
   const canvas = document.createElement('canvas')
@@ -40,7 +41,7 @@ export async function compressImage(file: Blob): Promise<Compressed> {
   ctx.drawImage(src, 0, 0, width, height)
   if ('close' in src) src.close()
   const blob = await new Promise<Blob>((res, rej) =>
-    canvas.toBlob((b) => (b ? res(b) : rej(new Error('照片轉換失敗'))), 'image/jpeg', QUALITY),
+    canvas.toBlob((b) => (b ? res(b) : rej(new Error('照片轉換失敗'))), 'image/jpeg', quality),
   )
   canvas.width = canvas.height = 0 // 釋放記憶體
   return { blob, width, height }

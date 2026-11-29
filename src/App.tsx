@@ -5,6 +5,7 @@ import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SetupNeededPage } fro
 import { StockPage } from './pages/StockPage'
 import { PromoPage } from './pages/PromoPage'
 import { PromoEditPage } from './pages/PromoEditPage'
+import { ProductImagesPage } from './pages/ProductImagesPage'
 import { TabBar } from './components/TabBar'
 import { HomePage } from './pages/HomePage'
 import { SurveyFormPage } from './pages/SurveyFormPage'
@@ -72,6 +73,7 @@ function AppRoutes() {
       <Route path="/catalog/promo/:pid" element={<PromoPage />} />
       <Route path="/catalog/promo/:pid/edit" element={<PromoEditPage />} />
       <Route path="/catalog/:productId" element={<CatalogProductPage />} />
+      <Route path="/catalog/:productId/images" element={<ProductImagesPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </div>

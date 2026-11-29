@@ -4,11 +4,14 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
 import { QUALITY_LABEL, searchProducts } from '../catalog/search'
 import type { CatalogProduct } from '../catalog/types'
-import { ProductImage } from '../pages/CatalogPage'
+import { ProductThumb } from './ProductThumb'
+import { useMedia } from '../catalog/productMedia'
+import { useUserId } from '../auth/AuthProvider'
 import { Icon, TextInput } from './ui'
 
 /** 從產品知識庫選擇產品（使用本機快取，離線也可用） */
 export function ProductPicker({ onPick, onClose, selected = [] }: { onPick: (p: CatalogProduct) => void; onClose: () => void; selected?: string[] }) {
+  const media = useMedia(useUserId())
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<string | null>(null)
   const all = useLiveQuery(() => db.catalog_products.toArray(), [])
@@ -44,7 +47,7 @@ export function ProductPicker({ onPick, onClose, selected = [] }: { onPick: (p: 
               return (
                 <li key={p.id} className="border-b border-line">
                   <button onClick={() => onPick(p)} className="flex w-full items-center gap-3 py-3 text-left active:bg-sand" aria-label={`選擇 ${p.model_code}`}>
-                    <ProductImage url={p.image_urls[0]} className="h-12 w-12 shrink-0 border border-line" />
+                    <ProductThumb model={p.model_code} sheetUrls={p.image_urls} media={media} className="h-12 w-12 shrink-0 border border-line" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[16px]">{p.model_code}</span>
                       <span className="block truncate text-xs text-sub">{p.display_name || p.category}</span>

@@ -1,4 +1,8 @@
 import { PromoSection } from '../components/PromoList'
+import { MigrateImages } from '../components/MigrateImages'
+import { ProductThumb } from '../components/ProductThumb'
+import { useMedia } from '../catalog/productMedia'
+import { useUserId } from '../auth/AuthProvider'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -87,6 +91,7 @@ export function CatalogPage() {
   const [quality, setQuality] = useState<'all' | 'with' | 'missing'>('all')
   const products = useLiveQuery(() => db.catalog_products.toArray(), [])
   useEffect(() => void refreshCatalog(), [])
+  const media = useMedia(useUserId())
 
   const categories = useMemo(() => {
     const m = new Map<string, number>()
@@ -105,6 +110,7 @@ export function CatalogPage() {
       <main className="mx-auto max-w-2xl px-6">
         <PageTitle eyebrow="LG PRODUCT KNOWLEDGE BASE" title="LG 產品知識庫" />
         <SyncStatus products={products ?? []} />
+        <MigrateImages products={products ?? []} media={media} />
         <PromoSection />
 
         <div className="relative mt-5">
@@ -134,7 +140,7 @@ export function CatalogPage() {
               {results.map((p) => (
                 <li key={p.id} className="border-b border-line">
                   <Link to={`/catalog/${p.id}`} className="flex items-center gap-4 py-4 active:bg-sand">
-                    <ProductImage url={p.image_urls[0]} className="h-16 w-16 shrink-0 border border-line" />
+                    <ProductThumb model={p.model_code} sheetUrls={p.image_urls} media={media} className="h-16 w-16 shrink-0 border border-line" />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[17px] text-ink">{p.model_code}</div>
                       <div className="mt-0.5 truncate text-[13px] text-ink/75">{p.display_name || p.category || '—'}</div>

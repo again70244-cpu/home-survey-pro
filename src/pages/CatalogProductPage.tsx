@@ -7,6 +7,9 @@ import type { CatalogProduct } from '../catalog/types'
 import { Icon, IconButton, PageTitle, TopBar } from '../components/ui'
 import { ProductImage } from './CatalogPage'
 import { ImageViewer } from '../components/ImageViewer'
+import { MediaImg, productGallery } from '../components/ProductThumb'
+import { mediaUrl, useMedia } from '../catalog/productMedia'
+import { useUserId } from '../auth/AuthProvider'
 import { StockCard } from '../components/StockCard'
 import { ProductPromos } from '../components/PromoList'
 
@@ -66,6 +69,9 @@ export function CatalogProductPage() {
   /** 看圖開關放在路由 state：手機按「返回」會先關閉看圖 */
   const viewerAt = (loc.state as { viewer?: number } | null)?.viewer
   const openViewer = (i: number) => nav(loc.pathname, { state: { viewer: i } })
+  const userId = useUserId()
+  const media = useMedia(userId)
+  const [viewerUrls, setViewerUrls] = useState<string[]>([])
   const data = useLiveQuery(async () => {
     const p = await db.catalog_products.get(productId!)
     if (!p) return null
@@ -82,7 +88,14 @@ export function CatalogProductPage() {
   const { p, systems } = data
   const issues = p.parse_issues ?? []
   const notes = p.install_extra?.notes ?? []
-  const images = [...new Set(p.image_urls)] // 試算表可能重複填同一張
+  // App 內上傳的圖片優先，再接還沒搬進 App 的試算表圖片
+  const { mine, sheet } = productGallery(p.model_code, p.image_urls, media)
+  const images = [...mine.map((m) => ({ key: m.path, path: m.path as string | null, url: null as string | null })), ...sheet.map((u) => ({ key: u, path: null, url: u }))]
+  const resolveViewer = async (i: number) => {
+    const urls = await Promise.all(images.map(async (x) => (x.path ? (await mediaUrl(x.path)) ?? '' : x.url!)))
+    setViewerUrls(urls.filter(Boolean))
+    openViewer(Math.max(0, urls.slice(0, i).filter(Boolean).length))
+  }
 
   return (
     <div className="min-h-dvh pb-12">
@@ -97,14 +110,17 @@ export function CatalogProductPage() {
         {p.display_name && <p className="-mt-3 mb-5 text-[15px] text-ink/75">{p.display_name}</p>}
 
         {images.length > 0 && (
-          <div className="-mx-6 mb-6 flex snap-x gap-2 overflow-x-auto px-6" aria-label="產品圖片">
-            {images.map((u, i) => (
-              <button key={u} type="button" onClick={() => openViewer(i)} aria-label={`放大第 ${i + 1} 張圖片`} className="snap-start shrink-0">
-                <ProductImage url={u} className="h-56 w-56 shrink-0 border border-line" />
+          <div className="-mx-6 flex snap-x gap-2 overflow-x-auto px-6" aria-label="產品圖片">
+            {images.map((x, i) => (
+              <button key={x.key} type="button" onClick={() => void resolveViewer(i)} aria-label={`放大第 ${i + 1} 張圖片`} className="snap-start shrink-0">
+                {x.path ? <MediaImg path={x.path} className="h-56 w-56 shrink-0 border border-line" /> : <ProductImage url={x.url!} className="h-56 w-56 shrink-0 border border-line" />}
               </button>
             ))}
           </div>
         )}
+        <div className="mb-6 mt-2 flex justify-end">
+          <button type="button" onClick={() => nav(`/catalog/${p.id}/images`)} className="glass inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[13px] text-ink">{Icon.camera} {images.length ? '管理圖片' : '新增圖片'}</button>
+        </div>
 
         <ProductPromos model={p.model_code} />
         <StockCard model={p.model_code} />
@@ -159,9 +175,9 @@ export function CatalogProductPage() {
           <div className="flex justify-between"><span>資料來源</span><span>Google Sheets「報價」第 {p.source_row ?? '—'} 列</span></div>
         </section>
       </main>
-      {viewerAt !== undefined && images[viewerAt] && (
+      {viewerAt !== undefined && viewerUrls[viewerAt] && (
         <ImageViewer
-          urls={images}
+          urls={viewerUrls}
           index={viewerAt}
           onIndex={(i) => nav(loc.pathname, { state: { viewer: i }, replace: true })}
           onClose={() => nav(-1)}
