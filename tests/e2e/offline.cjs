@@ -14,7 +14,7 @@ const seen = (p, t, n = 15000) => p.getByText(t).first().waitFor({ timeout: n })
   const target = (await p.locator('main ul li a span.truncate').allInnerTexts()).find(t => t.startsWith('照片測試'));
   console.log('  目標場勘：', target);
   const stat = () => p.evaluate(() => new Promise((res) => { const r = indexedDB.open('home-survey-pro'); r.onsuccess = () => { const t = r.result.transaction(['survey_photos', 'photoBlobs']); const a = t.objectStore('survey_photos').getAll(); const b = t.objectStore('photoBlobs').getAllKeys(); t.oncomplete = () => res({ live: a.result.filter(x => !x.deleted_at).length, remoteOnly: a.result.filter(x => !x.deleted_at && x._blobState === 'remote-only').length, blobs: b.result.length }); }; }));
-  let st; for (let i = 0; i < 120; i++) { st = await stat(); if (st.remoteOnly === 0) break; await p.waitForTimeout(500); }
+  let st; for (let i = 0; i < 360; i++) { st = await stat(); if (st.remoteOnly === 0) break; await p.waitForTimeout(500); } // 測試帳號照片累積較多（數百張），最多等 3 分鐘
   console.log('  背景下載狀態：', JSON.stringify(st));
   check(st.remoteOnly === 0, '登入後照片在背景自動下載到本機');
   // 完全離線：關閉 App 後在沒有網路的情況重新開啟
