@@ -5,7 +5,7 @@
  *   試算表 → 擴充功能 → Apps Script → 左側「檔案」旁的 ＋ → 指令碼 → 命名 StockSync → 貼上本檔 → 儲存
  *   專案設定 → 指令碼屬性 新增 STOCK_SYNC_SENDER = 庫存表寄件者的 Email（寄件者不寫在程式碼裡）
  *   選擇函式 stockSyncSetup → 執行 → 授權（會要求讀取 Gmail：用來找每週的庫存表附件）
- *   之後每 6 小時自動檢查一次；也可以手動執行 stockSyncNow
+ *   之後每 1 小時自動檢查一次；也可以手動執行 stockSyncNow
  *   每次只採用「最近一封」庫存表，較舊的信不處理
  *
  * 安全
@@ -17,7 +17,7 @@
  */
 
 var SS_SUBJECT_KEYWORD = '庫存表';
-var SS_CHECK_HOURS = 6;
+var SS_CHECK_HOURS = 1;
 var SS_DONE_KEY = 'STOCK_SYNC_DONE_IDS';
 var SS_LAST_KEY = 'STOCK_SYNC_LAST_RESULT';
 var SS_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9.\-_/+ ]{0,59}$/;
