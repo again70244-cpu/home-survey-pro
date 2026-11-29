@@ -192,6 +192,30 @@ export function pendingSheetImages(products: CatalogProduct[], media: ProductMed
   return out
 }
 
+/**
+ * 從 imgbb 下載原圖：加上不重複的參數，直接向 imgbb 取最新的檔案（不用手機裡可能壞掉的舊快取）；
+ * 確認拿到的是圖片；失敗時等一下再試一次（imgbb 偶爾逾時）
+ */
+export async function downloadImage(url: string, fetchImpl: typeof fetch = fetch, wait = 1500): Promise<Blob> {
+  let last = ''
+  for (let i = 0; i < 2; i++) {
+    try {
+      const fresh = `${url}${url.includes('?') ? '&' : '?'}hsp=${Date.now()}`
+      const res = await fetchImpl(fresh, { mode: 'cors', cache: 'no-store', referrerPolicy: 'no-referrer' })
+      if (!res.ok) throw new Error(`下載失敗（${res.status}）`)
+      const blob = await res.blob()
+      const type = (blob.type || res.headers.get('content-type') || '').toLowerCase()
+      if (!type.startsWith('image/')) throw new Error('imgbb 回傳的不是圖片（網址可能已失效或被刪除）')
+      if (blob.size < 100) throw new Error('下載到的檔案是空的')
+      return blob
+    } catch (e) {
+      last = e instanceof Error ? e.message : String(e)
+      if (i === 0) await new Promise((r) => setTimeout(r, wait))
+    }
+  }
+  throw new Error(last || '下載失敗')
+}
+
 export async function migrateSheetImages(userId: string, pendingMap: Map<string, string[]>, onProgress: (done: number, total: number) => void) {
   const all = [...pendingMap.entries()]
   const errors: string[] = []
@@ -199,9 +223,7 @@ export async function migrateSheetImages(userId: string, pendingMap: Map<string,
   for (const [url, models] of all) {
     onProgress(n, all.length)
     try {
-      const res = await fetch(url, { mode: 'cors', referrerPolicy: 'no-referrer' })
-      if (!res.ok) throw new Error(`下載失敗（${res.status}）`)
-      await addProductImage(userId, await res.blob(), models, n, url)
+      await addProductImage(userId, await downloadImage(url), models, n, url)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       if (!msg.includes('已經搬過')) errors.push(`${url.split('/').pop()}：${msg}`)

@@ -58,7 +58,13 @@ const seen = (p, t, n = 15000) => p.getByText(t).first().waitFor({ timeout: n })
   const fr = await p.getByLabel('安裝資訊').innerText();
   check(fr.includes('拆門總深') && fr.includes('76.4 cm') && fr.includes('抽屜全開總深') && fr.includes('140.6 cm') && fr.includes('門開 90 度總寬'), '冰箱：拆門總深、抽屜全開總深、門開總寬');
   await p.goBack();
+  await p.getByLabel('搜尋產品型號').fill('');
+  await p.getByRole('group', { name: '安裝資料' }).getByRole('button', { name: '資料異常 1' }).click();
+  check(await p.locator('main ul li a').count() === 1 && (await p.locator('main ul li a').innerText()).includes('OLED83G5PTA'), '「資料異常 1」按鈕：只列出有問題的 OLED83G5PTA');
+  await p.getByRole('group', { name: '安裝資料' }).getByRole('button', { name: '全部' }).click();
   await p.getByLabel('搜尋產品型號').fill('OLED83'); await p.getByText('OLED83G5PTA').first().click();
+  const hint = await p.getByTestId('fix-hint').innerText();
+  check(hint.includes('第 110 列') && hint.includes('深') && !hint.includes('寬數字'), '告訴使用者怎麼修：第 110 列補上缺少的「深」：' + hint);
   const tv = await p.getByLabel('安裝資訊').innerText();
   check(tv.includes('未提供') && tv.includes('待人工確認') && tv.includes('缺少完整的本體寬、高、深'), '缺少深度：顯示「未提供」與待人工確認，不顯示 0');
   check(!/深\s*0\b/.test(tv), '缺少的值沒有被當成 0');

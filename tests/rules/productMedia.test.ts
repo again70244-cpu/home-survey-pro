@@ -27,3 +27,25 @@ describe('產品圖片', () => {
     expect(sortMedia([M('y', [], null, 0, '2026-11-02'), M('x', [], null, 0, '2026-11-01')]).map((m) => m.id)).toEqual(['x', 'y'])
   })
 })
+
+import { downloadImage } from '../../src/catalog/productMedia'
+describe('從 imgbb 下載原圖', () => {
+  const img = () => new Response(new Blob([new Uint8Array(500)], { type: 'image/jpeg' }), { status: 200, headers: { 'content-type': 'image/jpeg' } })
+  it('每次加上不重複的參數（不用手機裡的舊快取）', async () => {
+    const urls: string[] = []
+    await downloadImage('https://i.ibb.co/a/b.jpg', (async (u: string) => { urls.push(u); return img() }) as unknown as typeof fetch, 0)
+    expect(urls[0]).toMatch(/^https:\/\/i\.ibb\.co\/a\/b\.jpg\?hsp=\d+$/)
+  })
+  it('拿到錯誤網頁（200 但不是圖片）→ 重試；兩次都不是圖片就回報原因', async () => {
+    let n = 0
+    const html = (async () => { n++; return new Response('<html>oops</html>', { status: 200, headers: { 'content-type': 'text/html' } }) }) as unknown as typeof fetch
+    await expect(downloadImage('https://i.ibb.co/a/b.jpg', html, 0)).rejects.toThrow(/不是圖片/)
+    expect(n).toBe(2)
+  })
+  it('第一次逾時、第二次成功 → 成功', async () => {
+    let n = 0
+    const flaky = (async () => (++n === 1 ? new Response('timeout', { status: 504 }) : img())) as unknown as typeof fetch
+    const b = await downloadImage('https://i.ibb.co/a/b.jpg', flaky, 0)
+    expect(b.size).toBe(500)
+  })
+})

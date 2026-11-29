@@ -136,6 +136,14 @@ export function CatalogProductPage() {
             <div className="mt-5 border-l-2 border-red-700 bg-red-50 px-3 py-2.5 text-[13px] text-red-800">
               <div className="mb-1 font-medium">待人工確認</div>
               <ul className="space-y-0.5">{issues.map((i, k) => <li key={k}>— {i.message}{i.line ? `：${i.line}` : ''}</li>)}</ul>
+              <p className="mt-2 text-[12px]" data-testid="fix-hint">
+                修正方式：到試算表「報價」第 {p.source_row ?? '—'} 列的「安裝尺寸」
+                {(() => {
+                  const miss = ([['寬', p.width_cm], ['高', p.height_cm], ['深', p.depth_cm]] as const).filter(([, v]) => v == null).map(([n]) => n)
+                  return issues.some((i) => i.code === 'missing_body_dims') && miss.length ? `補上「${miss.map((n) => `${n}數字`).join(';')}」，例如加在第一行最後：;${miss.map((n) => `${n}○○`).join(';')}` : '依上面的說明修正'
+                })()}
+                ，存檔後約 2 分鐘自動同步。
+              </p>
             </div>
           )}
           {notes.length > 0 && <ul className="mt-3 space-y-0.5 text-xs text-sub">{notes.map((n) => <li key={n}>※ {n}</li>)}</ul>}

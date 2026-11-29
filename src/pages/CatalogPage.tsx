@@ -88,11 +88,12 @@ export function CatalogPage() {
   const nav = useNavigate()
   const [q, setQ] = useState('')
   const [cat, setCat] = useState<string | null>(null)
-  const [quality, setQuality] = useState<'all' | 'with' | 'missing'>('all')
+  const [quality, setQuality] = useState<'all' | 'with' | 'missing' | 'abnormal'>('all')
   const products = useLiveQuery(() => db.catalog_products.toArray(), [])
   useEffect(() => void refreshCatalog(), [])
   const media = useMedia(useUserId())
 
+  const abnormalCount = (products ?? []).filter((p) => p.is_active && (p.data_quality === 'needs_review' || p.data_quality === 'invalid')).length
   const categories = useMemo(() => {
     const m = new Map<string, number>()
     for (const p of products ?? []) if (p.is_active && p.category) m.set(p.category, (m.get(p.category) ?? 0) + 1)
@@ -124,7 +125,7 @@ export function CatalogPage() {
           ))}
         </div>
         <div className="mt-2 flex gap-4 text-[13px]" role="group" aria-label="安裝資料">
-          {([['all', '全部'], ['with', '有安裝尺寸'], ['missing', '缺少安裝資料']] as const).map(([k, l]) => (
+          {([['all', '全部'], ['with', '有安裝尺寸'], ['missing', '缺少安裝資料'], ...(abnormalCount ? [['abnormal', `資料異常 ${abnormalCount}`] as const] : [])] as const).map(([k, l]) => (
             <button key={k} onClick={() => setQuality(k)} className={`rounded-full px-3 py-1 ${quality === k ? 'glass-dark' : 'text-sub'}`}>{l}</button>
           ))}
         </div>

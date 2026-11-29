@@ -47,7 +47,13 @@ export default defineConfig({
             // 不快取 status 0（看不到真實狀態，曾把 imgbb 逾時時的錯誤圖存起來一直顯示）
             urlPattern: /^https:\/\/i\.ibb\.co\/.*/i,
             handler: 'CacheFirst',
-            options: { cacheName: 'product-images-v2', expiration: { maxEntries: 400, maxAgeSeconds: 60 * 60 * 24 * 60 }, cacheableResponse: { statuses: [200] } },
+            // v3：另外檢查內容類型，只存真正的圖片（imgbb 偶爾回 200 的錯誤網頁，存起來會一直壞掉）
+            options: {
+              cacheName: 'product-images-v3',
+              expiration: { maxEntries: 400, maxAgeSeconds: 60 * 60 * 24 * 60 },
+              cacheableResponse: { statuses: [200] },
+              plugins: [{ cacheWillUpdate: async ({ response }) => (response && response.status === 200 && (response.headers.get('content-type') || '').startsWith('image/') ? response : null) }],
+            },
           },
           {
             urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,

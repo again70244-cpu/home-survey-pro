@@ -28,10 +28,10 @@ function isSubsequence(a: string, b: string) {
   return i === a.length
 }
 
-export function searchProducts(all: CatalogProduct[], q: { text: string; category: string | null; quality: 'all' | 'with' | 'missing'; includeInactive?: boolean }) {
+export function searchProducts(all: CatalogProduct[], q: { text: string; category: string | null; quality: 'all' | 'with' | 'missing' | 'abnormal'; includeInactive?: boolean }) {
   return all
     .filter((p) => (q.includeInactive || p.is_active) && (!q.category || p.category === q.category))
-    .filter((p) => (q.quality === 'with' ? p.data_quality !== 'missing' : q.quality === 'missing' ? p.data_quality === 'missing' : true))
+    .filter((p) => (q.quality === 'with' ? p.data_quality !== 'missing' : q.quality === 'missing' ? p.data_quality === 'missing' : q.quality === 'abnormal' ? p.data_quality === 'needs_review' || p.data_quality === 'invalid' : true))
     .map((p) => ({ p, s: matchScore(p, q.text) }))
     .filter((x) => x.s > 0)
     .sort((a, b) => b.s - a.s || (a.p.source_row ?? 0) - (b.p.source_row ?? 0))

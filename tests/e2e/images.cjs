@@ -44,14 +44,16 @@ const imgs = (p) => p.locator('main img').evaluateAll((es) => es.map((e) => ({ s
     const p = await ctx.newPage(); await login(p)
     await until(async () => p.evaluate(() => !!navigator.serviceWorker.controller), 30000) || (await p.reload(), await until(async () => p.evaluate(() => !!navigator.serviceWorker.controller), 30000))
     // 模擬舊版：舊快取裡存了一張錯誤圖
-    await p.evaluate(async () => { const c = await caches.open('product-images'); await c.put('https://i.ibb.co/example/old.png', new Response('<html>504</html>', { headers: { 'content-type': 'text/html' } })) })
-    check(await p.evaluate(() => caches.has('product-images')), '（模擬）舊快取存在')
+    await p.evaluate(async () => {
+      for (const n of ['product-images', 'product-images-v2']) { const c = await caches.open(n); await c.put('https://i.ibb.co/example/old.png', new Response('<html>504</html>', { status: 200, headers: { 'content-type': 'text/html' } })) }
+    })
+    check(await p.evaluate(async () => (await caches.has('product-images')) && (await caches.has('product-images-v2'))), '（模擬）舊快取（含存到錯誤網頁的 v2）存在')
     await p.reload(); await p.getByRole('heading', { name: '場勘紀錄' }).waitFor({ timeout: 30000 })
-    check(await until(async () => !(await p.evaluate(() => caches.has('product-images')))), '開啟 App 後自動刪除舊快取')
+    check(await until(async () => !(await p.evaluate(async () => (await caches.has('product-images')) || (await caches.has('product-images-v2'))))), '開啟 App 後自動刪除舊快取（v1、v2）')
     await openProduct(p, 'WD-S2220B')
     check(await until(async () => (await imgs(p)).filter((i) => i.w > 0).length >= 2, 120000), '產品頁兩張圖片都正常顯示')
-    const cached = await until(async () => p.evaluate(async () => { const c = await caches.open('product-images-v2'); return (await c.keys()).length >= 2 }), 30000)
-    const entries = await p.evaluate(async () => { const c = await caches.open('product-images-v2'); return Promise.all((await c.keys()).map(async (k) => { const r = await c.match(k); return [k.url.split('/')[3], r.status, r.headers.get('content-type')] })) })
+    const cached = await until(async () => p.evaluate(async () => { const c = await caches.open('product-images-v3'); return (await c.keys()).length >= 2 }), 30000)
+    const entries = await p.evaluate(async () => { const c = await caches.open('product-images-v3'); return Promise.all((await c.keys()).map(async (k) => { const r = await c.match(k); return [k.url.split('/')[3], r.status, r.headers.get('content-type')] })) })
     check(cached && entries.every(([, s, t]) => s === 200 && /^image\//.test(t)), '新快取只存成功的圖片：' + JSON.stringify(entries))
     await ctx.close()
   }
