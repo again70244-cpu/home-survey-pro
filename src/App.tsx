@@ -3,6 +3,8 @@ import { AuthProvider, useAuth } from './auth/AuthProvider'
 import { isSupabaseConfigured } from './lib/supabase'
 import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SetupNeededPage } from './pages/AuthPages'
 import { StockPage } from './pages/StockPage'
+import { PromoPage } from './pages/PromoPage'
+import { PromoEditPage } from './pages/PromoEditPage'
 import { TabBar } from './components/TabBar'
 import { HomePage } from './pages/HomePage'
 import { SurveyFormPage } from './pages/SurveyFormPage'
@@ -66,6 +68,9 @@ function AppRoutes() {
       <Route path="/catalog" element={<CatalogPage />} />
       <Route path="/stock" element={<StockPage />} />
       <Route path="/catalog/multi-split" element={<MultiSplitPage />} />
+      <Route path="/catalog/promo/new" element={<PromoEditPage />} />
+      <Route path="/catalog/promo/:pid" element={<PromoPage />} />
+      <Route path="/catalog/promo/:pid/edit" element={<PromoEditPage />} />
       <Route path="/catalog/:productId" element={<CatalogProductPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

@@ -1,3 +1,4 @@
+import { PromoSection } from '../components/PromoList'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -104,6 +105,7 @@ export function CatalogPage() {
       <main className="mx-auto max-w-2xl px-6">
         <PageTitle eyebrow="LG PRODUCT KNOWLEDGE BASE" title="LG 產品知識庫" />
         <SyncStatus products={products ?? []} />
+        <PromoSection />
 
         <div className="relative mt-5">
           <span className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-sub">{Icon.search}</span>
