@@ -37,6 +37,8 @@ export default defineConfig({
       workbox: {
         navigateFallback: `${base}index.html`,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // 正式版主程式約 0.9MB；測試用的未壓縮版本約 2.1MB，上限放寬到 4MB 讓兩者都能離線使用
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         // Google 字型：第一次載入後快取，離線也能顯示同樣字體
         runtimeCaching: [
           {

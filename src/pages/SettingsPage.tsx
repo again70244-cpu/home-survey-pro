@@ -1,4 +1,5 @@
 import { clearStockCache } from '../stock/stock'
+import { playClick, setSoundEnabled, useSoundEnabled } from '../lib/sound'
 import { useRef, useState, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -94,6 +95,8 @@ export function SettingsPage() {
           {pwa.installed && <p className="mt-2 text-sm text-ink/75">✓ 已安裝為 App</p>}
         </Card>
 
+        <SoundCard />
+
         <Card>
           <h2 className="text-xs font-medium tracking-[0.18em] text-sub">同步狀態</h2>
           <dl className="mt-2 space-y-1 text-sm">
@@ -170,5 +173,30 @@ export function SettingsPage() {
         </div>
       )}
     </div>
+  )
+}
+
+/** 按鍵音效開關（只存在這台裝置） */
+function SoundCard() {
+  const on = useSoundEnabled()
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-4">
+        <div>
+          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">按鍵音效</h2>
+          <p className="mt-1 text-[14px] text-ink/75">按下按鈕時發出輕柔的「嗒」聲；iPhone 靜音時不會出聲</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label="按鍵音效"
+          onClick={() => { setSoundEnabled(!on); if (!on) playClick('tick') }}
+          className={`relative h-8 w-14 shrink-0 rounded-full border transition-colors duration-500 ${on ? 'border-accent/60 bg-accent/80' : 'border-white/20 bg-white/10'}`}
+        >
+          <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-[left] duration-500 ${on ? 'left-[26px]' : 'left-0.5'}`} />
+        </button>
+      </div>
+    </Card>
   )
 }
