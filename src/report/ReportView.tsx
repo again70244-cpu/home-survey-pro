@@ -8,8 +8,9 @@ import { RISK_LABEL, RISK_ORDER, type RiskLevel } from '../rules/types'
 import { specValueOf } from '../rules/common'
 import {
   CONTENT_W, FOOTER_H, GAP, HEADER_H, MARGIN_BOTTOM, MARGIN_TOP, MARGIN_X, PAGE_H, PAGE_W, PHOTO_CELL_W, PHOTO_GAP,
-  pendingItems, VARIANT_LABEL, type Block, type ReportData, type ReportPhoto,
+  briefIssues, CONTENT_H, pendingItems, VARIANT_LABEL, type Block, type ReportData, type ReportPhoto,
 } from './model'
+import { matchingProducts, TEMPLATES } from '../templates'
 
 const RISK_COLOR: Record<RiskLevel, string> = { high: '#b91c1c', confirm: '#7c3aed', caution: '#b45309', info: '#4b5563' }
 const C = { ink: '#111827', text: '#1f2937', sub: '#4b5563', mute: '#9ca3af', line: '#e5e7eb', soft: '#f3f4f6', warn: '#b45309', ok: '#047857' }
@@ -63,9 +64,151 @@ function Photo({ p, w, h }: { p: ReportPhoto; w: number; h: number }) {
   )
 }
 
+const cut = (t: string, n: number) => (t.length > n ? t.slice(0, n).trimEnd() + '…' : t)
+const dimText = (w: number | null, dd: number | null, h: number | null) => [w, dd, h].map((x) => (x == null ? '—' : x)).join(' × ')
+function H2({ children }: { children: ReactNode }) {
+  return <div style={{ fontSize: 28, fontWeight: 800, color: C.ink, marginBottom: 10 }}>{children}</div>
+}
+
 export function BlockView({ b, d }: { b: Block; d: ReportData }) {
   const s = d.survey
   switch (b.kind) {
+    case 'brief-head': {
+      const cell = (label: string, value: string | null, span = 1) => (
+        <div style={{ gridColumn: `span ${span}`, display: 'flex', gap: 12, padding: '8px 0', borderBottom: `1px solid ${C.line}`, fontSize: 23, minWidth: 0 }}>
+          <span style={{ color: C.sub, flexShrink: 0, width: 96 }}>{label}</span>
+          <span style={{ color: value ? C.ink : C.mute, fontWeight: value ? 700 : 400, wordBreak: 'break-word', minWidth: 0 }}>{value || '未填寫'}</span>
+        </div>
+      )
+      return (
+        <div>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
+            <div style={{ fontSize: 50, fontWeight: 800, color: C.ink }}>施工場勘重點</div>
+            <div style={{ fontSize: 22, fontWeight: 700, color: '#fff', background: C.ink, borderRadius: 8, padding: '3px 12px', whiteSpace: 'nowrap' }}>施工版</div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', columnGap: 28, marginTop: 12 }}>
+            {cell('客戶', s.customer_name)}
+            {cell('場勘日期', s.survey_date ? formatDate(s.survey_date) : null)}
+            {cell('電話', s.customer_phone)}
+            {cell('型號', d.products.map((p) => p.model_code).join('、') || s.product_model)}
+            {cell('地址', s.customer_address, 2)}
+          </div>
+        </div>
+      )
+    }
+    case 'brief-verdict':
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {d.checks.map((c) => {
+            const n = c.result.counts
+            const [color, text] = n.high ? [RISK_COLOR.high, `${n.high} 項高風險，需先處理`] : n.caution ? [RISK_COLOR.caution, `可安裝，${n.caution} 項需注意`] : n.confirm ? [RISK_COLOR.confirm, `可安裝，${n.confirm} 項待確認`] : [C.ok, '可以安裝，未發現問題']
+            const extra = [n.high && n.caution ? `${n.caution} 項注意` : '', (n.high || n.caution) && n.confirm ? `${n.confirm} 項待確認` : ''].filter(Boolean).join('・')
+            return (
+              <div key={c.templateId} style={{ display: 'flex', alignItems: 'center', gap: 16, border: `3px solid ${color}`, borderRadius: 14, padding: '12px 18px' }}>
+                <span style={{ width: 22, height: 22, borderRadius: 999, background: color, flexShrink: 0 }} />
+                <span style={{ fontSize: 26, fontWeight: 800, color: C.ink, whiteSpace: 'nowrap' }}>{c.title.replace('現場檢查', '')}</span>
+                <span style={{ fontSize: 26, fontWeight: 800, color, flex: 1, minWidth: 0 }}>{text}{extra ? <span style={{ fontSize: 21, fontWeight: 600, color: C.sub }}>（另 {extra}）</span> : null}</span>
+                <span style={{ fontSize: 20, color: C.sub, whiteSpace: 'nowrap' }}>位置：{c.installAreaName ?? '未指定'}</span>
+              </div>
+            )
+          })}
+        </div>
+      )
+    case 'brief-issues': {
+      const all = briefIssues(d)
+      const list = all.slice(0, b.cap)
+      return (
+        <div>
+          <H2>施工前要處理（{all.length} 項）</H2>
+          {list.map(({ check, f }, i) => (
+            <div key={i} style={{ display: 'flex', gap: 12, alignItems: 'baseline', padding: '7px 0', borderBottom: `1px solid ${C.line}`, lineHeight: 1.35 }}>
+              <span style={{ flexShrink: 0, width: 120, fontSize: 18, fontWeight: 800, color: RISK_COLOR[f.level], whiteSpace: 'nowrap' }}>{RISK_LABEL[f.level]}</span>
+              <span style={{ flex: 1, minWidth: 0 }}>
+                <span style={{ fontSize: 22, fontWeight: 800, color: C.ink, wordBreak: 'break-word' }}>{f.title}</span>
+                <span style={{ display: 'block', fontSize: 19, color: C.text, marginTop: 2, wordBreak: 'break-word' }}>→ {f.suggestion}</span>
+              </span>
+              {d.checks.length > 1 && <span style={{ flexShrink: 0, fontSize: 17, color: C.mute, whiteSpace: 'nowrap' }}>{check}</span>}
+            </div>
+          ))}
+          {all.length > list.length && <div style={{ fontSize: 19, color: C.sub, marginTop: 8 }}>另有 {all.length - list.length} 項較次要的項目，詳見 App</div>}
+        </div>
+      )
+    }
+    case 'brief-dims': {
+      const rows: { label: string; sub?: string; w: number | null; dd: number | null; h: number | null; strong?: boolean }[] = []
+      const installIds = new Set<string>()
+      for (const c of d.checks) {
+        const a = d.areas.find((x) => x.id === c.installAreaId)
+        if (a) { installIds.add(a.id); rows.push({ label: a.name, sub: '安裝位置', w: a.width_cm, dd: a.depth_cm, h: a.height_cm, strong: true }) }
+        const def = TEMPLATES.find((t) => t.id === c.templateId)
+        for (const p of def ? matchingProducts(def, d.products) : []) rows.push({ label: p.model_code, sub: '機身', w: specValueOf(p, 'width_cm').value, dd: specValueOf(p, 'depth_cm').value, h: specValueOf(p, 'height_cm').value })
+      }
+      // 沒有現場檢查的產品（電視、冷氣…）也列出機身尺寸
+      const listed = new Set(rows.map((r) => r.label))
+      for (const p of d.products) if (!listed.has(p.model_code)) rows.push({ label: p.model_code, sub: '機身', w: specValueOf(p, 'width_cm').value, dd: specValueOf(p, 'depth_cm').value, h: specValueOf(p, 'height_cm').value })
+      // 其他量過的區域：沒有現場檢查時全部列出；有的話只列搬運路線（寬度）
+      const others = d.areas.filter((a) => !installIds.has(a.id) && (a.width_cm != null || a.depth_cm != null || a.height_cm != null))
+      const route = d.checks.length ? others.filter((a) => a.width_cm != null) : []
+      if (!d.checks.length) others.slice(0, 6).forEach((a) => rows.push({ label: a.name, sub: '區域', w: a.width_cm, dd: a.depth_cm, h: a.height_cm }))
+      const narrow = route.length ? route.reduce((m, a) => (a.width_cm! < m.width_cm! ? a : m)) : null
+      return (
+        <div>
+          <H2>重要尺寸（公分，寬 × 深 × 高）</H2>
+          {rows.map((r, i) => (
+            <div key={i} style={{ display: 'flex', alignItems: 'baseline', gap: 14, padding: '7px 0', borderBottom: `1px solid ${C.line}` }}>
+              <span style={{ fontSize: 17, color: C.sub, width: 84, flexShrink: 0 }}>{r.sub}</span>
+              <span style={{ flex: 1, minWidth: 0, fontSize: 23, fontWeight: r.strong ? 800 : 700, color: C.ink, wordBreak: 'break-word' }}>{r.label}</span>
+              <span style={{ fontSize: 26, fontWeight: 800, color: r.w == null && r.dd == null && r.h == null ? C.warn : C.ink, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{r.w == null && r.dd == null && r.h == null ? '尚未量測' : dimText(r.w, r.dd, r.h)}</span>
+            </div>
+          ))}
+          {rows.length === 0 && <div style={{ fontSize: 22, color: C.warn }}>尚未量測</div>}
+          {route.length > 0 && (
+            <div style={{ fontSize: 21, color: C.text, marginTop: 10, lineHeight: 1.5, wordBreak: 'break-word' }}>
+              <b>搬運路線寬度：</b>{route.map((a) => `${a.name} ${a.width_cm}`).join('、')}
+              {narrow && route.length > 1 && <span style={{ color: C.warn, fontWeight: 700 }}>（最窄：{narrow.name} {narrow.width_cm} cm）</span>}
+            </div>
+          )}
+        </div>
+      )
+    }
+    case 'brief-notes': {
+      const lines: [string, string][] = []
+      if (s.notes?.trim()) lines.push(['整體', s.notes.trim()])
+      if (b.withAreaNotes) for (const a of d.areas) if (a.notes?.trim()) lines.push([a.name, a.notes.trim()])
+      return (
+        <div>
+          <H2>備註</H2>
+          {lines.slice(0, 5).map(([k, v], i) => (
+            <div key={i} style={{ fontSize: 21, color: C.text, lineHeight: 1.5, padding: '5px 0', borderBottom: `1px solid ${C.line}`, wordBreak: 'break-word' }}>
+              <b style={{ color: C.ink }}>{k}：</b>{cut(v.replace(/\s*\n\s*/g, '；'), b.maxChars)}
+            </div>
+          ))}
+          <div style={{ fontSize: 17, color: C.mute, marginTop: 10 }}>完整現場欄位、全部照片與備註請看 App・報告產生時間 {fmtDateTime(d.generatedAt)}</div>
+        </div>
+      )
+    }
+    case 'brief-photos': {
+      const n = b.photos.length
+      const cols = n === 1 ? 1 : 2
+      const rowsN = Math.ceil(n / cols)
+      const w = cols === 1 ? CONTENT_W : (CONTENT_W - PHOTO_GAP) / 2
+      const h = Math.floor((CONTENT_H - 60 - (rowsN - 1) * PHOTO_GAP) / rowsN) - 52
+      return (
+        <div>
+          <H2>重點照片</H2>
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, ${w}px)`, gap: PHOTO_GAP }}>
+            {b.photos.map((p) => (
+              <div key={p.id} style={{ width: w }}>
+                <div style={{ width: w, height: h, background: C.soft, borderRadius: 10, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  {p.url ? <img src={p.url} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' }} /> : <div style={{ fontSize: 22, color: C.warn }}>照片無法取得</div>}
+                </div>
+                <div style={{ fontSize: 21, color: C.text, marginTop: 8, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><b>{p.caption || '照片'}</b><span style={{ color: C.sub }}>・{p.areaName}</span></div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )
+    }
     case 'cover':
       return (
         <div>

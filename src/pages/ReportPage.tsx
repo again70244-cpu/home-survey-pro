@@ -6,7 +6,7 @@ import { useUserId } from '../auth/AuthProvider'
 import { ensurePhotoBlob } from '../sync/engine'
 import { Button, ErrorBox, Icon, IconButton, TopBar, PageTitle } from '../components/ui'
 import { useToast } from '../components/Toast'
-import { buildBlocks, buildReportData, CONTENT_H, paginate, PAGE_H, PAGE_W, type Block, type ReportData } from '../report/model'
+import { BRIEF_LEVELS, buildBlocks, buildReportData, CONTENT_H, paginate, paginateBrief, PAGE_H, PAGE_W, type Block, type ReportData } from '../report/model'
 import { BlockView, MeasureBox, ReportPage as PageView } from '../report/ReportView'
 import { loadTemplateCheck } from '../components/TemplateCheck'
 import { templateRowId } from '../db/repo'
@@ -49,6 +49,7 @@ export function ReportPage() {
   const contRef = useRef<HTMLDivElement>(null)
   const pageRefs = useRef<(HTMLDivElement | null)[]>([])
   const urlsToRevoke = useRef<string[]>([])
+  const briefLevel = useRef(0)
 
   // 1. 讀取本機資料（以目前裝置上已保存的資料為準，不受同步狀態影響）
   useEffect(() => {
@@ -94,6 +95,7 @@ export function ReportPage() {
         const d = buildReportData(survey, areas, photos, urls, products, checks, variant)
         setMissingPhotos(missing)
         setData(d)
+        briefLevel.current = 0
         setBlocks(buildBlocks(d))
         setStage({ step: 'measuring' })
       } catch (e) {
@@ -113,8 +115,19 @@ export function ReportPage() {
       const h = new Map<string, number>()
       for (const b of blocks) h.set(b.key, Math.ceil(measureRefs.current.get(b.key)?.getBoundingClientRect().height ?? 0))
       const contH = Math.ceil(contRef.current?.getBoundingClientRect().height ?? 40)
-      // 客戶版頁數少：區域照片接在後面，不另起新頁
-      setPages(paginate(blocks, h, contH, { areasOnNewPage: data?.variant !== 'customer' }))
+      if (data?.variant === 'installer') {
+        // 施工版：最多 2 頁。第 1 頁放不下就減少項目數、縮短備註後重排
+        const brief = paginateBrief(blocks, h)
+        if (!brief && briefLevel.current < BRIEF_LEVELS.length - 1) {
+          briefLevel.current++
+          setBlocks(buildBlocks(data, briefLevel.current))
+          return
+        }
+        setPages(brief ?? paginate(blocks, h, contH, { areasOnNewPage: false }))
+      } else {
+        // 客戶版頁數少：區域照片接在後面，不另起新頁
+        setPages(paginate(blocks, h, contH, { areasOnNewPage: data?.variant !== 'customer' }))
+      }
       setStage({ step: 'rendering', done: 0 })
     })
   }, [stage.step, blocks, data])

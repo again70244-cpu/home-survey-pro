@@ -47,7 +47,7 @@ const seen = (p, t, n = 15000) => p.getByText(t).first().waitFor({ timeout: n })
   const n = Number((await p.getByText(/已產生 \d+ 張報告圖片/).innerText()).match(/已產生 (\d+)/)[1]);
   const imgs = await p.locator('main ul li img').evaluateAll(a => a.map(i => [i.naturalWidth, i.naturalHeight]));
   console.log('  頁數：', n, ' 解析度：', JSON.stringify(imgs[0]));
-  check(n >= 4 && n <= 8, `依內容自動分頁（${n} 頁，10 張照片不擠在同一張）`);
+  check(n === 2, `施工版精簡為 2 頁：第 1 頁重點、第 2 頁重點照片（${n} 頁；原本 10 張照片與長備註會到 4～8 頁）`);
   check(imgs.every(([w, h]) => w === 2480 && h === 3508), '每頁都是 A4 直式 2480×3508 高解析度 PNG');
   check(warns.length === 0, '沒有任何頁面內容超出版面（文字不重疊、不被截斷）' + (warns.length ? ' ' + warns.join(';') : ''));
   // 存檔以便檢查

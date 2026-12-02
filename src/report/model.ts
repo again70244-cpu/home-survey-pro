@@ -25,6 +25,8 @@ export interface ReportPhoto {
   height: number
   caption: string | null
   index: number
+  /** 拍攝清單項目（現場拍攝的照片才有） */
+  shotKey?: string | null
 }
 
 export type Block =
@@ -46,6 +48,13 @@ export type Block =
   | { kind: 'photo-row'; key: string; areaIndex: number; photos: ReportPhoto[]; height: number }
   | { kind: 'no-photo'; key: string; areaIndex: number }
   | { kind: 'final'; key: string }
+  // 施工版（重點單，最多 2 頁）
+  | { kind: 'brief-head'; key: string }
+  | { kind: 'brief-verdict'; key: string }
+  | { kind: 'brief-issues'; key: string; cap: number }
+  | { kind: 'brief-dims'; key: string }
+  | { kind: 'brief-notes'; key: string; maxChars: number; withAreaNotes: boolean }
+  | { kind: 'brief-photos'; key: string; photos: (ReportPhoto & { areaName: string })[] }
 
 export type ReportVariant = 'installer' | 'customer'
 export const VARIANT_LABEL: Record<ReportVariant, string> = { installer: '施工版', customer: '客戶版' }
@@ -86,7 +95,7 @@ export function buildReportData(survey: Survey, areas: SurveyArea[], photos: Sur
     const list = live
       .filter((p) => p.area_id === a.id)
       .sort((x, y) => x.sort_order - y.sort_order || x.created_at.localeCompare(y.created_at))
-      .map((p, i) => ({ id: p.id, url: urls.get(p.id) ?? null, width: p.width ?? 4, height: p.height ?? 3, caption: p.caption, index: i + 1 }))
+      .map((p, i) => ({ id: p.id, url: urls.get(p.id) ?? null, width: p.width ?? 4, height: p.height ?? 3, caption: p.caption, index: i + 1, shotKey: p.shot_key ?? null }))
     photosByArea.set(a.id, list)
   }
   return { survey, areas, photosByArea, summary: surveySummary(areas, live, !!survey._dirty), generatedAt: new Date(), products, checks, variant }
@@ -160,8 +169,68 @@ function buildCustomerBlocks(d: ReportData): Block[] {
   return blocks
 }
 
-export function buildBlocks(d: ReportData): Block[] {
+/** 施工版重點：施工前要處理的項目（高風險 → 必須確認 → 注意），不含一般提醒 */
+export function briefIssues(d: ReportData) {
+  const rank = { high: 0, confirm: 1, caution: 2, info: 3 } as const
+  return d.checks
+    .flatMap((c) => c.result.findings.filter((f) => f.level !== 'info').map((f) => ({ check: c.title.replace('現場檢查', ''), f })))
+    .sort((a, b) => rank[a.f.level] - rank[b.f.level])
+}
+
+/** 施工版重點照片：最多 4 張，依「安裝空間正面 → 水龍頭 → 排水 → 插座 → 搬運路線 → 電梯樓梯」挑選，不足再補安裝位置與其他照片 */
+const SHOT_PRIORITY = ['space_front', 'fridge_space_front', 'faucet', 'drain', 'outlet', 'fridge_outlet', 'route', 'fridge_entrance', 'fridge_route', 'elevator_stairs', 'fridge_elevator_stairs']
+export function keyPhotos(d: ReportData, max = 4): (ReportPhoto & { areaName: string })[] {
+  const all = d.areas.flatMap((a) => (d.photosByArea.get(a.id) ?? []).map((p) => ({ ...p, areaName: a.name, areaId: a.id })))
+  const install = new Set(d.checks.map((c) => c.installAreaId).filter(Boolean))
+  const score = (p: (typeof all)[number]) => {
+    const k = p.shotKey ? SHOT_PRIORITY.indexOf(p.shotKey) : -1
+    if (k >= 0) return k
+    if (p.shotKey) return 50
+    return install.has(p.areaId) ? 60 : 70
+  }
+  return all
+    .map((p, i) => ({ p, i, s: score(p) }))
+    .sort((a, b) => a.s - b.s || a.i - b.i)
+    .slice(0, max)
+    .map(({ p }) => { const { areaId: _a, ...rest } = p; void _a; return rest })
+}
+
+/** 施工版縮減程度：放不進一頁時逐級減少項目數與文字長度 */
+export const BRIEF_LEVELS = [
+  { cap: 10, maxChars: 160, withAreaNotes: true },
+  { cap: 7, maxChars: 110, withAreaNotes: true },
+  { cap: 5, maxChars: 70, withAreaNotes: false },
+  { cap: 3, maxChars: 40, withAreaNotes: false },
+]
+
+/**
+ * 施工版（重點單）：第 1 頁重點、第 2 頁重點照片，最多 2 頁
+ * 不放：現場欄位明細、拍攝清單、檢查依據、一般提醒、所有區域的完整照片（請看 App）
+ */
+export function buildBriefBlocks(d: ReportData, level = 0): Block[] {
+  const L = BRIEF_LEVELS[Math.min(level, BRIEF_LEVELS.length - 1)]
+  const blocks: Block[] = [{ kind: 'brief-head', key: 'b-head' }]
+  if (d.checks.length) blocks.push({ kind: 'brief-verdict', key: 'b-verdict' })
+  if (briefIssues(d).length) blocks.push({ kind: 'brief-issues', key: 'b-issues', cap: L.cap })
+  blocks.push({ kind: 'brief-dims', key: 'b-dims' })
+  if (d.survey.notes?.trim() || (L.withAreaNotes && d.areas.some((a) => a.notes?.trim()))) blocks.push({ kind: 'brief-notes', key: 'b-notes', maxChars: L.maxChars, withAreaNotes: L.withAreaNotes })
+  const ph = keyPhotos(d)
+  if (ph.length) blocks.push({ kind: 'brief-photos', key: 'b-photos', photos: ph })
+  return blocks
+}
+
+/** 施工版分頁：照片固定在第 2 頁，其餘在第 1 頁；第 1 頁放不下回傳 null（改用更精簡的程度重排） */
+export function paginateBrief(blocks: Block[], heights: Map<string, number>): Block[][] | null {
+  const first = blocks.filter((b) => b.kind !== 'brief-photos')
+  const photos = blocks.filter((b) => b.kind === 'brief-photos')
+  const used = first.reduce((s, b, i) => s + (i ? GAP : 0) + (heights.get(b.key) ?? 0), 0)
+  if (used > CONTENT_H) return null
+  return photos.length ? [first, photos] : [first]
+}
+
+export function buildBlocks(d: ReportData, level = 0): Block[] {
   if (d.variant === 'customer') return buildCustomerBlocks(d)
+  if (d.variant === 'installer') return buildBriefBlocks(d, level)
   const blocks: Block[] = [{ kind: 'cover', key: 'cover' }, { kind: 'summary-head', key: 'sum-h' }]
   d.areas.forEach((_, i) => blocks.push({ kind: 'summary-row', key: `sum-${i}`, areaIndex: i }))
   d.products.forEach((_, i) => blocks.push({ kind: 'product', key: `prod-${i}`, productIndex: i }))
