@@ -67,6 +67,8 @@ async function device(browser, catalog) {
   for (const n of ['陽台', '電梯', '樓梯']) { await p.getByRole('button', { name: '新增區域' }).click(); await p.getByRole('button', { name: n, exact: true }).click(); await p.getByRole('region', { name: '區域 ' + n }).waitFor() }
   const AREA_NOTE = '陽台門檻內部備註XYZ'
   await p.getByRole('region', { name: '區域 陽台' }).getByLabel('區域備註').fill(AREA_NOTE); await p.getByRole('region', { name: '區域 陽台' }).getByLabel('區域備註').blur()
+  const areaNotes = (tag) => p.evaluate(() => new Promise((res) => { const r = indexedDB.open('home-survey-pro'); r.onsuccess = () => { const q = r.result.transaction('survey_areas').objectStore('survey_areas').getAll(); q.onsuccess = () => res(q.result.filter((a) => a.name === '陽台' && !a.deleted_at).map((a) => [a.notes, a._dirty, a.revision, a.updated_at])) } })).then((v) => console.log('  [debug]', tag, JSON.stringify(v)))
+  await p.waitForTimeout(700); await areaNotes('填完備註後')
   const dim = async (area, k, v) => { const i = p.getByRole('region', { name: `區域 ${area}` }).locator('input[data-dim]').nth(k); await i.fill(String(v)); await i.blur() }
   await dim('陽台', 0, 62); await dim('陽台', 1, 80); await dim('陽台', 2, 200)
   const choose = async (f, v) => { await W.locator(`[data-field="${f}"][data-value="${v}"]`).click(); await p.waitForTimeout(150) }
@@ -83,6 +85,7 @@ async function device(browser, catalog) {
   const reportText = async () => { await p.getByText(/已產生 \d+ 張報告圖片/).waitFor({ timeout: 120000 }); return { text: await p.locator('[data-report-pages]').innerText(), n: Number((await p.getByText(/已產生 \d+ 張報告圖片/).innerText()).match(/已產生 (\d+)/)[1]) } }
 
   console.log('— 施工版（預設）')
+  await areaNotes('產生報告前')
   await p.getByRole('button', { name: '產生場勘報告' }).click()
   const ins = await reportText()
   check((await p.getByRole('tab', { name: /施工版/ }).getAttribute('aria-selected')) === 'true', '預設產生施工版')
@@ -94,6 +97,7 @@ async function device(browser, catalog) {
   check(/62 × 80 × 200/.test(ins.text) && ins.text.includes('重要尺寸') && ins.text.includes('WD-S13VDW'), '重要尺寸：安裝位置（陽台 62×80×200）與機身並列')
   check(!ins.text.includes('洗衣機現場條件') && !ins.text.includes('拍攝清單') && !ins.text.includes('依據：') && !ins.text.includes('一般提醒'), '不放現場欄位明細、拍攝清單、檢查依據、一般提醒')
   check(ins.text.includes(NOTE) && ins.text.includes(AREA_NOTE), '保留整體備註與區域備註')
+  if (!(ins.text.includes(NOTE) && ins.text.includes(AREA_NOTE))) console.log('  備註區內容：', JSON.stringify(ins.text.slice(ins.text.indexOf('備註'), ins.text.indexOf('備註') + 200)), '| 共', ins.n, '頁')
   check(!ins.text.includes('尚未量測') && !/電梯\s*[\d—]/.test(ins.text), '沒量的區域（電梯、樓梯）不列在重要尺寸')
   check(ins.text.includes('重點照片') && ins.text.includes('安裝空間正面'), '第 2 頁：重點照片（安裝空間正面優先）')
   check(!warns.some((w) => w.includes('[report]')), '施工版各頁沒有內容超出版面')

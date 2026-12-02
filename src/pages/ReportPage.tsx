@@ -111,13 +111,24 @@ export function ReportPage() {
   // 2. 量測每個區塊高度 → 分頁
   useLayoutEffect(() => {
     if (stage.step !== 'measuring' || !blocks.length) return
-    void document.fonts.ready.then(() => {
+    const measure = () => {
       const h = new Map<string, number>()
       for (const b of blocks) h.set(b.key, Math.ceil(measureRefs.current.get(b.key)?.getBoundingClientRect().height ?? 0))
+      return h
+    }
+    const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+    void document.fonts.ready.then(async () => {
+      let h = measure()
       const contH = Math.ceil(contRef.current?.getBoundingClientRect().height ?? 40)
       if (data?.variant === 'installer') {
         // 施工版：最多 2 頁。第 1 頁放不下就減少項目數、縮短備註後重排
-        const brief = paginateBrief(blocks, h)
+        let brief = paginateBrief(blocks, h)
+        if (!brief) {
+          // 先等版面完全排好再量一次：手機忙碌時第一次量到的高度可能偏大，避免因此誤刪內容
+          await nextFrame()
+          h = measure()
+          brief = paginateBrief(blocks, h)
+        }
         if (!brief && briefLevel.current < BRIEF_LEVELS.length - 1) {
           briefLevel.current++
           setBlocks(buildBlocks(data, briefLevel.current))

@@ -7,7 +7,7 @@ import { useUserId } from '../auth/AuthProvider'
 import { Button, ErrorBox, Field, Icon, IconButton, PageTitle, TextArea, TextInput, TopBar } from '../components/ui'
 import { ProductPicker } from '../components/ProductPicker'
 import { useToast } from '../components/Toast'
-import { deletePromo, removePromoImages, savePromo, uploadPromoImage, usePromoImageUrls, usePromos } from '../promo/promo'
+import { deletePromo, promoTiers, removePromoImages, savePromo, uploadPromoImage, usePromoImageUrls, usePromos, type PromoTier } from '../promo/promo'
 import { modelKey } from '../stock/stock'
 
 const MAX_IMAGES = 20
@@ -27,10 +27,11 @@ export function PromoEditPage() {
   const [body, setBody] = useState('')
   const [start, setStart] = useState('')
   const [end, setEnd] = useState('')
-  const [models, setModels] = useState<string[]>([])
+  // 對照表：每列「型號 → 贈品」
+  const [tiers, setTiers] = useState<PromoTier[]>([{ models: [], gift: '' }])
   const [imgs, setImgs] = useState<Img[]>([])
   const [loaded, setLoaded] = useState(isNew)
-  const [picking, setPicking] = useState(false)
+  const [picking, setPicking] = useState<number | null>(null) // 正在幫第幾列選型號
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
@@ -38,16 +39,18 @@ export function PromoEditPage() {
   useEffect(() => {
     if (loaded || !existing) return
     setTitle(existing.title); setBody(existing.body ?? ''); setStart(existing.start_date ?? ''); setEnd(existing.end_date ?? '')
-    setModels(existing.model_codes); setImgs(existing.image_paths.map((p) => ({ key: p, path: p }))); setLoaded(true)
+    setTiers(promoTiers(existing).length ? promoTiers(existing).map((t) => ({ models: [...t.models], gift: t.gift })) : [{ models: [], gift: '' }]); setImgs(existing.image_paths.map((p) => ({ key: p, path: p }))); setLoaded(true)
   }, [existing, loaded])
   useEffect(() => () => imgs.forEach((i) => i.preview && URL.revokeObjectURL(i.preview)), []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const urls = usePromoImageUrls(imgs.filter((i) => i.path).map((i) => i.path!))
   const catalog = useLiveQuery(() => db.catalog_products.toArray(), [])
+  const allModels = tiers.flatMap((t) => t.models)
   const selectedIds = useMemo(() => {
-    const keys = new Set(models.map(modelKey))
+    const keys = new Set((picking === null ? [] : tiers[picking]?.models ?? []).map(modelKey))
     return (catalog ?? []).filter((p) => keys.has(modelKey(p.model_code))).map((p) => p.id)
-  }, [catalog, models])
+  }, [catalog, tiers, picking])
+  const setTier = (i: number, t: Partial<PromoTier>) => setTiers((x) => x.map((y, k) => (k === i ? { ...y, ...t } : y)))
 
   function addFiles(list: FileList | null) {
     if (!list) return
@@ -72,7 +75,7 @@ export function PromoEditPage() {
         paths.push(await uploadPromoImage(userId, id, i.file!))
       }
       setBusy('儲存中…')
-      await savePromo(userId, id, { title, body, start_date: start || null, end_date: end || null, model_codes: models, image_paths: paths }, isNew)
+      await savePromo(userId, id, { title, body, start_date: start || null, end_date: end || null, tiers, image_paths: paths }, isNew)
       // 編輯時刪掉的舊圖片：儲存成功後才移除檔案
       if (existing) await removePromoImages(existing.image_paths.filter((p) => !paths.includes(p)))
       toast('活動已儲存')
@@ -116,7 +119,7 @@ export function PromoEditPage() {
               <TextInput type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
             </Field>
           </div>
-          <Field label="活動說明" hint="選填">
+          <Field label="共同說明" hint="選填，所有型號都適用的條件，例如「12/31前實銷」">
             <TextArea value={body} onChange={(e) => setBody(e.target.value)} maxLength={4000} rows={5} placeholder="活動內容、條件、注意事項" />
           </Field>
         </section>
@@ -142,19 +145,30 @@ export function PromoEditPage() {
           <p className="mt-2 text-xs text-sub">圖片會自動壓縮後存到你的私人空間，只有你的帳號看得到。</p>
         </section>
 
-        <section className="glass-card mt-3 p-5" aria-label="適用產品">
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">適用產品（{models.length}）</h2>
-          {models.length > 0 && (
-            <ul className="mt-2 divide-y divide-line">
-              {models.map((m) => (
-                <li key={m} className="flex items-center justify-between py-2.5">
-                  <span className="text-[16px] text-ink">{m}</span>
-                  <button type="button" aria-label={`移除產品 ${m}`} onClick={() => setModels((x) => x.filter((y) => y !== m))} className="glass inline-flex h-9 items-center rounded-full px-3 text-[13px] text-red-700">移除</button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <Button type="button" variant="secondary" className="mt-3 w-full" onClick={() => setPicking(true)}>{Icon.plus} 從產品知識庫選擇</Button>
+        <section className="glass-card mt-3 p-5" aria-label="型號與贈品">
+          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">型號與贈品（{allModels.length} 款）</h2>
+          <p className="mt-1 text-[12px] text-sub">一列＝哪些型號送什麼。送一樣東西的型號放同一列；儲存時贈品相同的列會自動合併。</p>
+          <ul className="mt-3 space-y-3">
+            {tiers.map((t, i) => (
+              <li key={i} className="rounded-xl border border-white/[0.1] bg-white/[0.03] p-3" data-tier-row={i}>
+                <div className="flex flex-wrap gap-1.5">
+                  {t.models.map((m) => (
+                    <span key={m} className="inline-flex h-8 items-center gap-1 rounded-full border border-white/15 pl-3 pr-1 text-[13px] text-ink">
+                      {m}
+                      <button type="button" aria-label={`移除 ${m}`} onClick={() => setTier(i, { models: t.models.filter((x) => x !== m) })} className="h-6 w-6 rounded-full text-sub active:bg-white/10">×</button>
+                    </span>
+                  ))}
+                  <button type="button" onClick={() => setPicking(i)} className="glass inline-flex h-8 items-center gap-1 rounded-full px-3 text-[13px] text-ink">{Icon.plus} 選型號</button>
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="shrink-0 text-[14px] text-sub">送</span>
+                  <TextInput value={t.gift} onChange={(e) => setTier(i, { gift: e.target.value })} maxLength={200} placeholder="例如：即享券 6000" aria-label={`第 ${i + 1} 列贈品`} />
+                  {tiers.length > 1 && <button type="button" aria-label={`刪除第 ${i + 1} 列`} onClick={() => setTiers((x) => x.filter((_, k) => k !== i))} className="glass h-9 shrink-0 rounded-full px-3 text-[13px] text-red-700">刪除</button>}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <Button type="button" variant="secondary" className="mt-3 w-full" onClick={() => setTiers((x) => [...x, { models: [], gift: '' }])}>{Icon.plus} 新增一列</Button>
         </section>
 
         <ErrorBox>{error}</ErrorBox>
@@ -169,11 +183,16 @@ export function PromoEditPage() {
         </div>
       </div>
 
-      {picking && (
+      {picking !== null && (
         <ProductPicker
           selected={selectedIds}
-          onClose={() => setPicking(false)}
-          onPick={(p) => setModels((x) => (x.some((m) => modelKey(m) === modelKey(p.model_code)) ? x : [...x, p.model_code]))}
+          onClose={() => setPicking(null)}
+          onPick={(p) => setTiers((x) => x.map((t, k) => {
+            const has = t.models.some((m) => modelKey(m) === modelKey(p.model_code))
+            if (k === picking) return has ? t : { ...t, models: [...t.models, p.model_code] }
+            // 同一型號只會在一列：從其他列移除
+            return has ? { ...t, models: t.models.filter((m) => modelKey(m) !== modelKey(p.model_code)) } : t
+          }))}
         />
       )}
     </div>

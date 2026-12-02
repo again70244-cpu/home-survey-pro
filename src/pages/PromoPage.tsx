@@ -6,7 +6,7 @@ import { useUserId } from '../auth/AuthProvider'
 import { Icon, IconButton, PageTitle, TextButton, TopBar } from '../components/ui'
 import { ImageViewer } from '../components/ImageViewer'
 import { PromoStatusChip } from '../components/PromoList'
-import { periodText, usePromoImageUrls, usePromos } from '../promo/promo'
+import { periodText, promoTiers, usePromoImageUrls, usePromos } from '../promo/promo'
 import { modelKey } from '../stock/stock'
 
 export function PromoPage() {
@@ -54,29 +54,26 @@ export function PromoPage() {
           </div>
         )}
 
-        <section className="glass-card p-5" aria-label="適用產品">
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">適用產品（{p.model_codes.length}）</h2>
-          {p.model_codes.length === 0 ? (
-            <p className="mt-2 text-[14px] text-sub">沒有指定產品</p>
-          ) : (
-            <ul className="mt-2 divide-y divide-line">
-              {p.model_codes.map((m) => {
-                const prod = products?.get(modelKey(m))
-                return (
-                  <li key={m}>
-                    {prod ? (
-                      <Link to={`/catalog/${prod.id}`} className="flex items-center justify-between gap-3 py-3 active:bg-white/[0.04]">
-                        <span className="min-w-0"><span className="block text-[16px] text-ink">{m}</span>{prod.name && <span className="block truncate text-[12px] text-sub">{prod.name}</span>}</span>
-                        <span className="text-sub" aria-hidden>{Icon.chevron}</span>
-                      </Link>
+        <section className="glass-card p-5" aria-label="適用產品與贈品">
+          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">型號與贈品（{p.model_codes.length} 款）</h2>
+          {promoTiers(p).length === 0 && <p className="mt-2 text-[14px] text-sub">沒有指定產品</p>}
+          <ul className="mt-2 space-y-3">
+            {promoTiers(p).map((t, i) => (
+              <li key={i} className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3" data-tier={t.gift}>
+                <div className={`text-[16px] ${t.gift ? 'font-medium text-[#f6c27a]' : 'text-sub'}`}>{t.gift ? `🎁 ${t.gift}` : '（沒有填寫贈品）'}</div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {t.models.map((m) => {
+                    const prod = products?.get(modelKey(m))
+                    return prod ? (
+                      <Link key={m} to={`/catalog/${prod.id}`} className="glass inline-flex h-9 items-center rounded-full px-3 text-[13px] text-ink">{m}</Link>
                     ) : (
-                      <span className="block py-3 text-[16px] text-ink">{m}</span>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
+                      <span key={m} className="inline-flex h-9 items-center rounded-full border border-white/10 px-3 text-[13px] text-ink/80">{m}</span>
+                    )
+                  })}
+                </div>
+              </li>
+            ))}
+          </ul>
         </section>
       </main>
       {viewerAt !== undefined && imgs[viewerAt] && (

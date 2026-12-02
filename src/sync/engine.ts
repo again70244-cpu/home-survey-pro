@@ -304,7 +304,16 @@ async function push(userId: string) {
 // ---------------------------------------------------------------------------
 // Pull
 // ---------------------------------------------------------------------------
-async function mergeRemote(table: TableName, userId: string, r: Record<string, unknown>) {
+/**
+ * 套用雲端的一筆資料。讀取本機與寫入必須在同一個交易裡：
+ * 否則讀完（尚未修改）到寫入之間，使用者剛好存了修改（例如區域備註），會被雲端的舊版本蓋掉
+ */
+export async function mergeRemote(table: TableName, userId: string, r: Record<string, unknown>) {
+  const t = tableOf(table)
+  await db.transaction('rw', t, db.conflicts, async () => mergeRemoteTx(table, userId, r))
+}
+
+async function mergeRemoteTx(table: TableName, userId: string, r: Record<string, unknown>) {
   const t = tableOf(table)
   const local = await t.get(r.id as string)
   if (!local) {

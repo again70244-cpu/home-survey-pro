@@ -14,8 +14,12 @@ import { modelKey } from '../stock/stock'
 export const PROMO_CACHE_KEY = 'promo:cache'
 const BUCKET = 'promo-media'
 
+/** 對照表的一列：這些型號 → 送什麼 */
+export interface PromoTier { models: string[]; gift: string }
+
 export interface Promo {
   id: string
+  tiers?: PromoTier[]
   title: string
   body: string | null
   start_date: string | null
@@ -80,7 +84,7 @@ export async function refreshPromos(userId: string) {
   try {
     const { data, error } = await supabase
       .from('promotions')
-      .select('id, title, body, start_date, end_date, model_codes, image_paths, updated_at')
+      .select('id, title, body, start_date, end_date, model_codes, image_paths, tiers, updated_at')
       .is('deleted_at', null)
       .order('updated_at', { ascending: false })
       .limit(500)
@@ -115,10 +119,12 @@ export async function removePromoImages(paths: string[]) {
   if (paths.length) await supabase!.storage.from(BUCKET).remove(paths).catch(() => {})
 }
 
-export type PromoInput = Pick<Promo, 'title' | 'body' | 'start_date' | 'end_date' | 'model_codes' | 'image_paths'>
+export type PromoInput = Pick<Promo, 'title' | 'body' | 'start_date' | 'end_date' | 'image_paths'> & { tiers: PromoTier[] }
 
 export async function savePromo(userId: string, id: string, input: PromoInput, isNew: boolean) {
-  const row = { ...input, title: input.title.trim(), body: input.body?.trim() || null, updated_at: new Date().toISOString() }
+  const tiers = mergeTiers(input.tiers)
+  const model_codes = [...new Set(tiers.flatMap((t) => t.models))]
+  const row = { ...input, tiers, model_codes, title: input.title.trim(), body: input.body?.trim() || null, updated_at: new Date().toISOString() }
   const q = isNew ? supabase!.from('promotions').insert({ id, ...row }) : supabase!.from('promotions').update(row).eq('id', id)
   const { error } = await q
   if (error) throw new Error(`儲存失敗：${error.message}`)
@@ -159,4 +165,34 @@ export function usePromoImageUrls(paths: string[]): Record<string, string> {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
   return urls
+}
+
+// ---- 對照表 ---------------------------------------------------------------
+/** 活動的對照表：舊資料（沒有對照表）視為一列、沒有贈品 */
+export function promoTiers(p: Pick<Promo, 'tiers' | 'model_codes'>): PromoTier[] {
+  if (p.tiers?.length) return p.tiers
+  return p.model_codes.length ? [{ models: p.model_codes, gift: '' }] : []
+}
+
+/** 整理對照表：去掉空白列與重複型號；贈品相同的列合併成一列（保持原本順序） */
+export function mergeTiers(tiers: PromoTier[]): PromoTier[] {
+  const out: PromoTier[] = []
+  const seen = new Set<string>()
+  for (const t of tiers) {
+    const gift = t.gift.trim()
+    const models = t.models.map((m) => m.trim()).filter((m) => m && !seen.has(modelKey(m)))
+    models.forEach((m) => seen.add(modelKey(m)))
+    if (!models.length) continue
+    const same = out.find((x) => x.gift === gift)
+    if (same) same.models.push(...models)
+    else out.push({ models, gift })
+  }
+  return out
+}
+
+/** 這個型號在活動中拿到的贈品（冷氣室外機/室內機任一相符即可）；沒有對應回傳 null */
+export function giftFor(p: Pick<Promo, 'tiers' | 'model_codes'>, model: string): string | null {
+  const parts = new Set(model.split('/').map(modelKey))
+  for (const t of promoTiers(p)) if (t.models.some((m) => m.split('/').some((x) => parts.has(modelKey(x))))) return t.gift
+  return null
 }

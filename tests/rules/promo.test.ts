@@ -32,3 +32,25 @@ describe('活動', () => {
     expect(periodText(P('a', null, null))).toBe('不限期間')
   })
 })
+
+import { giftFor, mergeTiers, promoTiers } from '../../src/promo/promo'
+describe('活動對照表', () => {
+  it('合併：贈品相同的列合併、空白列略過、同一型號只出現一次', () => {
+    expect(mergeTiers([
+      { models: ['OLED83C6PTA'], gift: '即享券5000' },
+      { models: [], gift: '空白' },
+      { models: ['OLED77G6PTA', 'oled83c6pta'], gift: ' 即享券5000 ' },
+      { models: ['OLED83G6PTA'], gift: '即享券6000' },
+    ])).toEqual([{ models: ['OLED83C6PTA', 'OLED77G6PTA'], gift: '即享券5000' }, { models: ['OLED83G6PTA'], gift: '即享券6000' }])
+  })
+  it('查型號的贈品；沒有對應回傳 null', () => {
+    const p = { tiers: [{ models: ['OLED83G6PTA'], gift: '即享券6000' }, { models: ['LSU22DHST/LSN22DDHST'], gift: '冷氣禮' }], model_codes: ['OLED83G6PTA', 'LSU22DHST/LSN22DDHST'] }
+    expect(giftFor(p, 'OLED83G6PTA')).toBe('即享券6000')
+    expect(giftFor(p, 'LSU22DHST/LSN22DDHST')).toBe('冷氣禮')
+    expect(giftFor(p, 'OLED77C6PTA')).toBeNull()
+  })
+  it('舊資料（沒有對照表）視為一列、沒有贈品', () => {
+    expect(promoTiers({ tiers: [], model_codes: ['A', 'B'] })).toEqual([{ models: ['A', 'B'], gift: '' }])
+    expect(promoTiers({ model_codes: [] })).toEqual([])
+  })
+})
