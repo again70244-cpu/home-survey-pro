@@ -8,7 +8,7 @@ function AuthLayout({ title, subtitle, children }: { title: string; subtitle?: s
   return (
     <div className="mx-auto flex min-h-dvh max-w-sm flex-col justify-center px-6 py-12">
       <div className="mb-10">
-        <div className="text-xs tracking-[0.22em] text-sub">家電場勘助手 PRO</div>
+        <div className="text-xs tracking-[0.22em] text-sub">LG 家電工作台</div>
         <h1 className="mt-3 text-[38px] font-light leading-tight tracking-tight text-ink">{title}</h1>
         {subtitle && <p className="mt-2 text-sm text-sub">{subtitle}</p>}
       </div>

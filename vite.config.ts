@@ -14,11 +14,11 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+      includeAssets: ['favicon-64.png', 'apple-touch-icon.png'],
       manifest: {
-        name: '家電場勘助手 Pro',
-        short_name: '場勘助手',
-        description: '家電現場尺寸測量、拍照與場勘報告',
+        name: 'LG 家電工作台',
+        short_name: '家電工作台',
+        description: 'LG 家電場勘、產品知識庫、集雅社到貨與活動',
         lang: 'zh-Hant-TW',
         theme_color: '#090c13',
         background_color: '#090c13',
@@ -31,7 +31,6 @@ export default defineConfig({
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
           { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
           { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-          { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
         ],
       },
       workbox: {

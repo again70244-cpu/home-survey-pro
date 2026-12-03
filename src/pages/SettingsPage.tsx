@@ -149,7 +149,7 @@ export function SettingsPage() {
         </Card>
 
         <Button variant="danger" className="w-full" onClick={() => void logout()}>登出</Button>
-        <p className="text-center text-xs text-sub">家電場勘助手 Pro・版本 {__APP_VERSION__}</p>
+        <p className="text-center text-xs text-sub">LG 家電工作台・版本 {__APP_VERSION__}</p>
       </main>
 
       {plan && (

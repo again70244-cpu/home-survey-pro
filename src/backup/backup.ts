@@ -60,7 +60,7 @@ export async function buildBackupJson(userId: string, email: string | null, phot
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
-    app: '家電場勘助手 Pro',
+    app: 'LG 家電工作台',
     account: { user_id: userId, email },
     counts: { surveys: surveys.length, areas: areas.length, photos: photos.length, photoFiles, products: products.length, templates: templates.length },
     missingPhotoFiles: missing,
@@ -92,7 +92,7 @@ export async function exportZip(userId: string, email: string | null, onProgress
   onProgress?.(photos.length, photos.length)
   const json = await buildBackupJson(userId, email, photos.length - missing.length, missing)
   files['backup.json'] = [strToU8(JSON.stringify(json, null, 2)), { level: 6 }]
-  files['README.txt'] = [strToU8('家電場勘助手 Pro 完整備份\n請在 App「設定 → 從備份還原」選擇此 ZIP 檔。\n已存在的資料不會重複匯入。\n'), { level: 6 }]
+  files['README.txt'] = [strToU8('LG 家電工作台 完整備份\n請在 App「設定 → 從備份還原」選擇此 ZIP 檔。\n已存在的資料不會重複匯入。\n'), { level: 6 }]
   return { blob: new Blob([zipSync(files) as BlobPart], { type: 'application/zip' }), json }
 }
 
@@ -134,7 +134,7 @@ export async function readBackup(file: File, userId: string): Promise<RestorePla
       throw new Error('無法讀取檔案：請選擇 .zip 或 .json 備份檔')
     }
   }
-  if (json?.format !== BACKUP_FORMAT) throw new Error('這不是家電場勘助手的備份檔')
+  if (json?.format !== BACKUP_FORMAT) throw new Error('這不是 LG 家電工作台（家電場勘助手）的備份檔')
   if (json.version > BACKUP_VERSION) throw new Error('備份檔版本較新，請先更新 App')
 
   const otherAccount = json.account?.user_id !== userId
