@@ -125,6 +125,22 @@ describe('StockSync.gs：解析每週庫存表', () => {
     }
   })
 
+  it('週次標題有文字日期（12/26）或年份打錯（跨年寫成 2026/1/6）→ 自動補正，不漏週', () => {
+    const { ctx } = makeEnv()
+    const sheet = {
+      name: 'LG1212庫存表',
+      merges: ['C1:G1'],
+      rows: [
+        [null, null, '預計到店日(預計集雅社分配量)', null, null, null, null, '好市多'],
+        ['型號', '狀態', serial('2026-12-19'), '12/26', serial('2026-01-06'), serial('2026-01-09'), '1/16', '好市多'],
+        ['55QNED86BTA', '暫停', '0 ', '25 ', '18 ', '0 ', '6 ', 999],
+      ],
+    }
+    const p = ctx.stockParseXlsx_({ bytes: makeXlsx([sheet, ORDERS]), setContentType(t: string) { (this as any).type = t; return this } })
+    expect(p.weekDates).toEqual(['2026-12-19', '2026-12-26', '2027-01-06', '2027-01-09', '2027-01-16'])
+    expect(p.items[0]).toMatchObject({ model: '55QNED86BTA', arrivals: [0, 25, 18, 0, 6] })
+  })
+
   it('找不到標題時，錯誤訊息列出工作表名稱與前幾列（只記在 Apps Script，不送出）', () => {
     const { ctx, sent } = makeEnv({ xlsx: makeXlsx([{ name: '其他表', rows: [['Model', 'Qty'], ['A1', 1]] }, ORDERS]) })
     const r = ctx.stockSyncNow()

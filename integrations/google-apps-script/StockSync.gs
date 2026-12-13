@@ -198,9 +198,11 @@ function stockParseXlsx_(blob) {
   for (var c3 = 0; c3 < head.length; c3++) {
     var g = String(group[c3] == null ? '' : group[c3]);
     if (!/到店|集雅社/.test(g)) continue;
-    var d = stockToDate_(head[c3], date1904);
-    if (d) weekCols.push({ col: c3, date: d });
+    // 週別標題可能是日期、公式算出的文字（例如「12/26」，沒有年份）或年份打錯的日期（1/6 被存成今年）
+    var md = stockWeekHeader_(head[c3], date1904);
+    if (md) weekCols.push({ col: c3, md: md });
   }
+  stockFixWeekYears_(weekCols);
   if (!weekCols.length) throw new Error('找不到「預計到店日（集雅社分配量）」欄位，庫存表格式可能已變更');
 
   var all = stockReadCells_(sheetXml, shared, 0);
@@ -289,6 +291,36 @@ function stockMerges_(xml) {
   return out;
 }
 /** Excel 日期序號或文字日期 → yyyy-mm-dd；不是日期回傳 null */
+/** 週別標題 → { y: 年份（文字沒寫年份時為 null）, m, d } */
+function stockWeekHeader_(v, date1904) {
+  var iso = stockToDate_(v, date1904);
+  if (iso) return { y: Number(iso.slice(0, 4)), m: Number(iso.slice(5, 7)), d: Number(iso.slice(8, 10)) };
+  var t = /^(\d{1,2})[/.-](\d{1,2})$/.exec(String(v == null ? '' : v).trim());
+  if (!t) return null;
+  var m = Number(t[1]), d = Number(t[2]);
+  return m >= 1 && m <= 12 && d >= 1 && d <= 31 ? { y: null, m: m, d: d } : null;
+}
+
+/**
+ * 週別日期依序排列：第一欄有年份就用它（沒有則用今年）；之後每欄取「不早於前一欄 7 天以上」的最近年份
+ * 例：12/19（2026）→ 12/26 → 1/6（寫成 2026 的打錯年份）→ 依序判斷為 2027/1/6
+ */
+function stockFixWeekYears_(cols) {
+  var prev = null;
+  cols.forEach(function (c) {
+    var y = c.md.y;
+    if (prev === null) {
+      if (y === null) y = new Date().getUTCFullYear();
+    } else {
+      y = prev.getUTCFullYear() - 1;
+      while (Date.UTC(y, c.md.m - 1, c.md.d) < prev.getTime() - 7 * 86400000) y++;
+    }
+    var dt = new Date(Date.UTC(y, c.md.m - 1, c.md.d));
+    c.date = dt.toISOString().slice(0, 10);
+    prev = dt;
+  });
+}
+
 function stockToDate_(v, date1904) {
   if (v == null || v === '') return null;
   if (typeof v === 'number') {
