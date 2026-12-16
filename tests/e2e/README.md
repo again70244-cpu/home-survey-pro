@@ -10,7 +10,11 @@ VITE_SUPABASE_URL=https://kmcnowfjzrppntgktyjq.supabase.co VITE_SUPABASE_ANON_KE
   npx vite build --minify false --outDir /tmp/hsp-e2e/dist-s2
 (cd /tmp/hsp-e2e/dist-s2 && python3 -m http.server 4174 &)
 node tests/e2e/sync.cjs /tmp/hsp-e2e     # 參數 = 存放截圖、測試照片的工作資料夾
+tests/e2e/run-all.sh /tmp/hsp-e2e        # 全部測試；開始前與結束後自動清除測試帳號資料
 ```
+
+測試會用測試帳號建立場勘、照片等資料。`run-all.sh` 會在開始前與結束後執行 `cleanup.cjs`
+清掉這些資料（只限 `test_accounts` 名單內的帳號，正式帳號不受影響），避免越積越多拖慢測試。
 
 | 檔案 | 內容 |
 |---|---|
