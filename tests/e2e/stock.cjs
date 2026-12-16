@@ -16,15 +16,15 @@ async function login(p) {
 }
 const WEEKS = [day(4), day(11), day(18), day(25), day(32)]
 const FIX = [
-  { model_code: 'WD-S2220B', status: '正常', next_ship_date: null, arrivals: [5, 0, 12, 0, 1] },
+  { model_code: 'WD-S2220B', status: '正常', prev_status: '正常', next_ship_date: null, arrivals: [5, 0, 12, 0, 1] },
   { model_code: 'OLED65C6PTA', status: '暫停', next_ship_date: day(20), arrivals: [0, 26, 0, 23, 21] },
-  { model_code: 'DD181MWE0', status: '停產', next_ship_date: null, arrivals: [0, 0, 0, 0, 0] },
+  { model_code: 'DD181MWE0', status: '停產', prev_status: '暫停', next_ship_date: null, arrivals: [0, 0, 0, 0, 0] }, // 本週變停產,
   { model_code: 'LSU22DHST', status: '正常', next_ship_date: null, arrivals: [0, 0, 3, 0, 0] },
-  { model_code: 'LSN22DDHST', status: '暫停', next_ship_date: day(9), arrivals: [0, 13, 0, 0, 0] },
+  { model_code: 'LSN22DDHST', status: '暫停', prev_status: '停產', next_ship_date: day(9), arrivals: [0, 13, 0, 0, 0] },
 ]
 async function grant(ctx, reportDate) {
   await ctx.route('**/rest/v1/rpc/is_stock_reader', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: 'true' }))
-  await ctx.route('**/rest/v1/stock_snapshots*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: '11111111-1111-1111-1111-111111111111', report_date: reportDate, week_dates: WEEKS }]) }))
+  await ctx.route('**/rest/v1/stock_snapshots*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ id: '11111111-1111-1111-1111-111111111111', report_date: reportDate, week_dates: WEEKS, prev_report_date: day(-10) }]) }))
   await ctx.route('**/rest/v1/stock_items*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(FIX) }))
 }
 
@@ -91,6 +91,19 @@ async function grant(ctx, reportDate) {
   check((await a100.innerText()).includes('暫停') && (await a100.innerText()).includes('最快'), '每列顯示狀態文字與最快到貨')
   const cells = await a100.locator('[data-q]').evaluateAll((es) => es.map((e) => e.className.includes('bg-[#67e8f9]') ? 'on' : 'off'))
   check(JSON.stringify(cells) === '["off","on","off","on","on"]', '格子：有到貨才亮 ' + JSON.stringify(cells))
+  console.log('— 本週變停產')
+  const eol = p.getByTestId('stock-new-eol')
+  check(await eol.isVisible() && (await eol.innerText()).includes('本週變停產 1 款'), '頂端提示「本週變停產 1 款」')
+  check((await eol.locator('li').count()) === 1 && (await eol.innerText()).includes('DD181MWE0') && (await eol.innerText()).includes('上週暫停'), '只列 DD181MWE0（上週暫停）；本來就停產、或停產變暫停的不列')
+  check(await list.getByTestId('new-eol').count() === 0, '有到貨清單中沒有誤標「本週停產」')
+  await eol.getByRole('button', { name: /DD181MWE0/ }).click()
+  check(await until(async () => (await list.locator('li').count()) === 1) && (await list.locator('[data-model="DD181MWE0"]').getByTestId('new-eol').count()) === 1, '點提示 → 搜尋到該型號，列上有「本週停產」標籤')
+  check(await until(async () => ((await p.getByTestId('stock-detail').innerText().catch(() => '')).includes('本週起停產（上週還是暫停）'))), '自動展開明細並說明上週狀態')
+  check(await eol.count() === 0, '搜尋時頂端提示收起')
+  await p.screenshot({ path: S + '/stock-eol.png' })
+  await p.getByLabel('搜尋到貨型號').fill('')
+  await until(async () => (await eol.count()) === 1)
+
   await p.getByRole('button', { name: /^全部 \d/ }).click()
   check(await until(async () => (await list.locator('[data-group]').count()) === 4), '切換「全部」：多了沒有到貨的分類（共 4 組）')
   await p.getByRole('button', { name: '全部展開' }).click()
@@ -113,6 +126,9 @@ async function grant(ctx, reportDate) {
   check(await tabs.count() === 0, '產品細節頁隱藏底部分頁')
   await p.goto(URL + '#/catalog'); await p.getByLabel('搜尋產品型號').fill('LSU22DHST'); await p.getByText(/^LSU22DHST\/LSN22DDHST/).first().click({ timeout: 60000 })
   check(await until(async () => (await card.locator('[data-stock-model]').count()) === 2), '冷氣「室外機/室內機」各自顯示到貨')
+  check(await card.getByTestId('new-eol').count() === 0, '停產變暫停的型號不標「本週停產」')
+  await p.goto(URL + '#/catalog'); await p.getByLabel('搜尋產品型號').fill('DD181MWE0'); await p.getByText('DD181MWE0', { exact: true }).first().click({ timeout: 60000 })
+  check(await until(async () => (await card.getByTestId('new-eol').count()) === 1, 15000) && (await card.getByTestId('new-eol-note').innerText()).includes('庫存表還是暫停'), '產品頁到貨卡片：標「本週停產」並說明上週狀態')
 
   console.log('— 登出清除到貨資料')
   const cached = () => p.evaluate(() => new Promise((res) => { const r = indexedDB.open('home-survey-pro'); r.onsuccess = () => { const q = r.result.transaction('meta').objectStore('meta').get('stock:cache'); q.onsuccess = () => res(!!q.result) } }))

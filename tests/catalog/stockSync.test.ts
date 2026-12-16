@@ -315,4 +315,38 @@ d('stock 資料表：權限與匯入', () => {
       await c.end()
     }
   })
+
+  it('匯入新庫存表時記下上週狀態（本週變停產）；同一天重送沿用', async () => {
+    const c = new pg.Client({ connectionString: url })
+    await c.connect()
+    try {
+      await c.query('delete from public.stock_snapshots')
+      const it = (model: string, status: string) => ({ model, status, next_ship: null, arrivals: [0, 0] })
+      const snap = (date: string, tag: string, items: unknown[]) => ({ report_date: date, message_id: 'm' + tag, request_id: 'r' + tag + randomUUID(), received_at: null, week_dates: ['2026-12-19', '2026-12-26'], items })
+      await c.query('set role service_role')
+      const apply = async (s: unknown) => (await c.query('select public.stock_apply_snapshot($1::jsonb) r', [JSON.stringify(s)])).rows[0].r.status
+      expect(await apply(snap('2026-12-05', 'a' + randomUUID(), [it('EOL-A', '暫停'), it('EOL-B', '停產'), it('EOL-C', '正常')]))).toBe('success')
+      const week2 = [it('EOL-A', '停產'), it('EOL-B', '停產'), it('EOL-C', '暫停'), it('EOL-NEW', '停產')]
+      expect(await apply(snap('2026-12-12', 'b' + randomUUID(), week2))).toBe('success')
+      await c.query('reset role')
+      const rows = async () => (await c.query('select model_code m, status s, prev_status p from public.stock_items order by 1')).rows
+      const expected = [
+        { m: 'EOL-A', s: '停產', p: '暫停' }, // 本週變停產
+        { m: 'EOL-B', s: '停產', p: '停產' },
+        { m: 'EOL-C', s: '暫停', p: '正常' },
+        { m: 'EOL-NEW', s: '停產', p: null }, // 上週沒有這個型號：不算「變停產」
+      ]
+      expect(await rows()).toEqual(expected)
+      expect((await c.query('select prev_report_date::text d from public.stock_snapshots')).rows).toEqual([{ d: '2026-12-05' }])
+      // 同一天的庫存表重送（不同信件）：上週狀態不能遺失
+      await c.query('set role service_role')
+      expect(await apply(snap('2026-12-12', 'c' + randomUUID(), week2))).toBe('success')
+      await c.query('reset role')
+      expect(await rows()).toEqual(expected)
+      expect((await c.query('select prev_report_date::text d from public.stock_snapshots')).rows).toEqual([{ d: '2026-12-05' }])
+    } finally {
+      await c.query('reset role').catch(() => {})
+      await c.end()
+    }
+  })
 })

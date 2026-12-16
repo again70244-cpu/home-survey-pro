@@ -1,7 +1,7 @@
 /** 產品頁的「集雅社到貨」：資料只來自每週庫存表；沒有權限時不顯示 */
 import { useUserId } from '../auth/AuthProvider'
-import { findStock, firstArrival, shortDate, useStock } from '../stock/stock'
-import { StatusChip, WeekBars } from './StockCharts'
+import { becameDiscontinued, findStock, firstArrival, shortDate, useStock } from '../stock/stock'
+import { NewEolChip, StatusChip, WeekBars } from './StockCharts'
 
 export function StockCard({ model }: { model: string }) {
   const userId = useUserId()
@@ -22,8 +22,10 @@ export function StockCard({ model }: { model: string }) {
             <div className="flex items-center gap-2">
               {rows.length > 1 && <span className="text-[14px] text-ink">{r.model}</span>}
               <StatusChip status={r.status} />
+              {becameDiscontinued(r) && <NewEolChip />}
               <span className={`text-[14px] ${fi >= 0 ? 'text-accent' : 'text-sub'}`}>{fi >= 0 ? `最快 ${shortDate(data.weekDates[fi])} 到 ${r.arrivals[fi]} 台` : '未來幾週沒有預計到貨'}</span>
             </div>
+            {becameDiscontinued(r) && <p className="mt-2 text-[13px] text-[#fca5a5]" data-testid="new-eol-note">本週起停產{data.prevReportDate ? `（${shortDate(data.prevReportDate)} 庫存表還是${r.prev_status}）` : `（上週還是${r.prev_status}）`}</p>}
             <WeekBars weekDates={data.weekDates} values={r.arrivals} label={`${r.model} 各週預計到店`} />
             {r.next_ship && <p className="mt-2 text-[13px] text-sub">新下單預計可出貨：{shortDate(r.next_ship)}</p>}
           </div>

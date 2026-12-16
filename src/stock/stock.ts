@@ -14,10 +14,16 @@ export const STOCK_CACHE_KEY = 'stock:cache'
 /** 超過幾天沒有新的庫存表就提醒 */
 export const STALE_DAYS = 8
 
-export interface StockRow { model: string; status: string | null; next_ship: string | null; arrivals: number[] }
+export interface StockRow {
+  model: string; status: string | null; next_ship: string | null; arrivals: number[]
+  /** 上一份庫存表的狀態（舊快取沒有） */
+  prev_status?: string | null
+}
 export interface StockData {
   userId: string
   reportDate: string
+  /** 上一份庫存表日期（「本週變停產」比較的對象） */
+  prevReportDate?: string | null
   weekDates: string[]
   items: StockRow[]
   fetchedAt: string
@@ -45,7 +51,7 @@ export async function refreshStock(userId: string): Promise<void> {
       return setPhase('idle')
     }
     const { data: snaps, error: e1 } = await supabase
-      .from('stock_snapshots').select('id, report_date, week_dates').order('report_date', { ascending: false }).order('created_at', { ascending: false }).limit(1)
+      .from('stock_snapshots').select('id, report_date, week_dates, prev_report_date').order('report_date', { ascending: false }).order('created_at', { ascending: false }).limit(1)
     if (e1) throw e1
     const snap = snaps?.[0]
     if (!snap) {
@@ -54,12 +60,12 @@ export async function refreshStock(userId: string): Promise<void> {
     }
     const items: StockRow[] = []
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await supabase.from('stock_items').select('model_code, status, next_ship_date, arrivals').eq('snapshot_id', snap.id).order('model_code').range(from, from + 999)
+      const { data, error } = await supabase.from('stock_items').select('model_code, status, next_ship_date, arrivals, prev_status').eq('snapshot_id', snap.id).order('model_code').range(from, from + 999)
       if (error) throw error
-      for (const r of data ?? []) items.push({ model: r.model_code, status: r.status, next_ship: r.next_ship_date, arrivals: r.arrivals ?? [] })
+      for (const r of data ?? []) items.push({ model: r.model_code, status: r.status, next_ship: r.next_ship_date, arrivals: r.arrivals ?? [], prev_status: r.prev_status ?? null })
       if (!data || data.length < 1000) break
     }
-    await db.meta.put({ key: STOCK_CACHE_KEY, value: { allowed: true, userId, reportDate: snap.report_date, weekDates: snap.week_dates ?? [], items, fetchedAt: new Date().toISOString() } satisfies Cache })
+    await db.meta.put({ key: STOCK_CACHE_KEY, value: { allowed: true, userId, reportDate: snap.report_date, prevReportDate: snap.prev_report_date ?? null, weekDates: snap.week_dates ?? [], items, fetchedAt: new Date().toISOString() } satisfies Cache })
     setPhase('idle')
   } catch {
     setPhase('error') // 離線或暫時失敗：保留上次的資料
@@ -91,3 +97,6 @@ export const shortDate = (iso: string | null) => (iso ? `${Number(iso.slice(5, 7
 export function daysSince(iso: string, now = Date.now()) {
   return Math.floor((now - Date.parse(iso + 'T00:00:00+08:00')) / 86400000)
 }
+
+/** 本週變停產：上一份庫存表還不是停產，這一份變成停產（上週沒有這個型號的不算） */
+export const becameDiscontinued = (r: StockRow) => r.status === '停產' && !!r.prev_status && r.prev_status !== '停產'

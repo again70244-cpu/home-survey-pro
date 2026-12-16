@@ -12,6 +12,11 @@ export function StatusChip({ status }: { status: string | null }) {
   return <span className={`inline-flex h-6 shrink-0 items-center rounded-full border px-2 text-[12px] ${tone}`} data-status={status}>{status}</span>
 }
 
+/** 本週變停產（上一份庫存表還不是停產）：紅色醒目標示 */
+export function NewEolChip() {
+  return <span className="inline-flex h-6 shrink-0 items-center rounded-full border border-[#f87171]/50 bg-[#f87171]/15 px-2 text-[12px] text-[#fca5a5]" data-testid="new-eol">本週停產</span>
+}
+
 /** 依當週最大值分 4 階（單一色相，由淡到亮） */
 export function heatStep(q: number, max: number): 0 | 1 | 2 | 3 | 4 {
   if (q <= 0 || max <= 0) return 0

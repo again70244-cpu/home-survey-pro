@@ -8,9 +8,9 @@ import { db } from '../db/db'
 import { useUserId } from '../auth/AuthProvider'
 import { PageTitle, TextButton, TextInput, TopBar, Icon } from '../components/ui'
 import { useNavigate } from 'react-router-dom'
-import { HeatCell, StatusChip, WeekBars } from '../components/StockCharts'
+import { HeatCell, NewEolChip, StatusChip, WeekBars } from '../components/StockCharts'
 import { CATEGORY_LABEL, CATEGORY_ORDER, stockCategory, type StockCategory } from '../stock/categories'
-import { daysSince, firstArrival, modelKey, refreshStock, shortDate, STALE_DAYS, total, useStock, useStockPhase, type StockRow } from '../stock/stock'
+import { becameDiscontinued, daysSince, firstArrival, modelKey, refreshStock, shortDate, STALE_DAYS, total, useStock, useStockPhase, type StockRow } from '../stock/stock'
 
 export function StockPage() {
   const userId = useUserId()
@@ -70,6 +70,7 @@ export function StockPage() {
   const allOpen = groups.length > 0 && groups.every((g) => expanded.has(g.cat))
   const weekTotals = weeks.map((_, i) => list.reduce((s, r) => s + (r.arrivals[i] ?? 0), 0))
   const max = Math.max(1, ...list.flatMap((r) => r.arrivals))
+  const newEol = useMemo(() => items.filter(becameDiscontinued), [items])
   const stale = data?.reportDate ? daysSince(data.reportDate) > STALE_DAYS : false
 
   return (
@@ -93,6 +94,27 @@ export function StockPage() {
               <p className="mb-3 rounded-2xl border border-[#f5b04a]/40 bg-[#f5b04a]/10 px-4 py-3 text-[14px] text-[#f6c27a]" data-testid="stock-stale">
                 已經 {daysSince(data.reportDate)} 天沒有新的庫存表，資料可能不是最新的
               </p>
+            )}
+            {!key && newEol.length > 0 && (
+              <section className="mb-3 rounded-2xl border border-[#f87171]/40 bg-[#f87171]/10 px-4 py-3" aria-label="本週變停產" data-testid="stock-new-eol">
+                <h2 className="text-[15px] text-[#fca5a5]">
+                  本週變停產 {newEol.length} 款
+                  {data.prevReportDate && <span className="ml-2 text-[12px] text-sub">與 {shortDate(data.prevReportDate)} 庫存表相比</span>}
+                </h2>
+                <ul className="mt-2 flex flex-wrap gap-2">
+                  {newEol.map((r) => {
+                    const name = catalog?.get(modelKey(r.model))?.name
+                    return (
+                      <li key={r.model}>
+                        <button type="button" onClick={() => { setQ(r.model); setOpen(r.model) }} className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-1.5 text-left active:bg-white/[0.1]" aria-label={`${r.model}，上週${r.prev_status}，本週停產`}>
+                          <span className="block text-[14px] text-ink">{r.model}</span>
+                          <span className="block text-[12px] text-sub">{name ? `${name}・` : ''}上週{r.prev_status}</span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
             )}
             {!data.reportDate ? (
               <p className="glass-card p-5 text-[15px] text-ink/80">還沒有收到庫存表。每週收到後會自動更新。</p>
@@ -199,12 +221,13 @@ function Row({ r, weeks, max, name, open, onToggle }: { r: StockRow; weeks: stri
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        aria-label={`${r.model}，${r.status ?? ''}，${summary}`}
+        aria-label={`${r.model}，${r.status ?? ''}${becameDiscontinued(r) ? `（本週變停產，上週${r.prev_status}）` : ''}，${summary}`}
         className="block w-full px-3 py-2.5 text-left"
       >
         <span className="flex items-center gap-2">
           <span className="min-w-0 break-all text-[16px] text-ink">{r.model}</span>
           <StatusChip status={r.status} />
+          {becameDiscontinued(r) && <NewEolChip />}
           <span className={`ml-auto shrink-0 text-[13px] ${fi >= 0 ? 'text-accent' : 'text-sub'}`}>{fi >= 0 ? `最快 ${shortDate(weeks[fi])}` : '無到貨'}</span>
         </span>
         <span className="mt-2 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0,1fr))` }}>
@@ -214,6 +237,7 @@ function Row({ r, weeks, max, name, open, onToggle }: { r: StockRow; weeks: stri
       {open && (
         <div className="hsp-reveal border-t border-white/10 px-4 pb-4 pt-2" data-testid="stock-detail">
           {name && <p className="text-[13px] text-ink/75">{name}</p>}
+          {becameDiscontinued(r) && <p className="mt-1 text-[13px] text-[#fca5a5]">本週起停產（上週還是{r.prev_status}）</p>}
           <WeekBars weekDates={weeks} values={r.arrivals} label={`${r.model} 各週預計到店`} />
           <dl className="mt-3 grid grid-cols-2 gap-2 text-[13px]">
             <div className="rounded-xl bg-white/[0.05] px-3 py-2"><dt className="text-sub">未來 {weeks.length} 週合計</dt><dd className="mt-0.5 text-[17px] tabular-nums text-ink">{total(r)} 台</dd></div>
