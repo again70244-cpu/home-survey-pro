@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
 import { useUserId } from '../auth/AuthProvider'
-import { PageTitle, TextButton, TextInput, TopBar, Icon } from '../components/ui'
+import { Icon } from '../components/ui'
 import { useNavigate } from 'react-router-dom'
 import { HeatCell, NewEolChip, StatusChip, WeekBars } from '../components/StockCharts'
 import { CATEGORY_LABEL, CATEGORY_ORDER, stockCategory, type StockCategory } from '../stock/categories'
@@ -22,6 +22,7 @@ export function StockPage() {
   const [open, setOpen] = useState<string | null>(null)
   const [cat, setCat] = useState<StockCategory | 'all'>('all')
   // 分類分組：預設收合，點標題才展開
+  const [eolOpen, setEolOpen] = useState(false)
   const [expanded, setExpanded] = useState<Set<StockCategory>>(new Set())
   const toggleGroup = (c: StockCategory) => setExpanded((x) => { const n = new Set(x); if (n.has(c)) n.delete(c); else n.add(c); return n })
 
@@ -75,14 +76,42 @@ export function StockPage() {
 
   return (
     <div className="min-h-dvh pb-28">
-      <TopBar right={<TextButton onClick={() => nav('/settings')} aria-label="設定">{Icon.settings}設定</TextButton>} />
-      <main className="mx-auto max-w-2xl px-6">
-        <PageTitle
-          eyebrow="ARRIVALS"
-          title="集雅社到貨"
-          meta={data?.reportDate ? <span data-testid="stock-source">{shortDate(data.reportDate)} 庫存表・預計分配量</span> : undefined}
-        />
+      {/* 瀏海／狀態列區域：捲動時內容不從底下透出 */}
+      <div className="fixed inset-x-0 top-0 z-30 h-[env(safe-area-inset-top)] bg-canvas" aria-hidden />
+      <header className="mx-auto max-w-2xl px-6 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
+        <div className="flex items-center gap-3">
+          <h1 className="text-[22px] font-light tracking-tight text-ink">集雅社到貨</h1>
+          {data?.reportDate && <span className="text-[13px] text-sub" data-testid="stock-source">{shortDate(data.reportDate)} 庫存表</span>}
+          <button type="button" onClick={() => nav('/settings')} aria-label="設定" title="設定" className="glass ml-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink">{Icon.settings}</button>
+        </div>
+      </header>
 
+      {/* 搜尋框：固定在頂端，捲動時也看得到 */}
+      {state === 'ready' && data?.reportDate && (
+        <div className="sticky top-[env(safe-area-inset-top)] z-20 bg-canvas/90 backdrop-blur" data-testid="stock-search-bar">
+          <div className="mx-auto max-w-2xl px-6 py-2">
+            <div className="relative">
+              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-accent">{Icon.search}</span>
+              <input
+                type="search"
+                enterKeyHint="search"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="輸入型號，例如 S2220"
+                aria-label="搜尋到貨型號"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                className="h-12 w-full appearance-none rounded-2xl border border-accent/45 bg-white/[0.09] pl-12 pr-12 text-[17px] text-ink shadow-[0_0_14px_rgb(103_232_249/0.12)] outline-none transition-colors duration-300 placeholder:text-ink/55 focus:border-accent focus:bg-white/[0.13] focus:ring-2 focus:ring-accent/30 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {q && (
+                <button type="button" onClick={() => setQ('')} aria-label="清除搜尋" className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[20px] leading-none text-sub active:text-ink">×</button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <main className="mx-auto max-w-2xl px-6 pt-2">
         {state === 'loading' && <p className="py-10 text-center text-sub">{phase === 'error' ? '目前無法連線，請稍後再試' : '載入中…'}</p>}
         {state === 'denied' && (
           <p className="glass-card p-5 text-[15px] text-ink/80" data-testid="stock-denied">這個帳號沒有到貨資料的查看權限。</p>
@@ -91,53 +120,53 @@ export function StockPage() {
         {state === 'ready' && data && (
           <>
             {stale && (
-              <p className="mb-3 rounded-2xl border border-[#f5b04a]/40 bg-[#f5b04a]/10 px-4 py-3 text-[14px] text-[#f6c27a]" data-testid="stock-stale">
+              <p className="mb-2 rounded-2xl border border-[#f5b04a]/40 bg-[#f5b04a]/10 px-4 py-2.5 text-[14px] text-[#f6c27a]" data-testid="stock-stale">
                 已經 {daysSince(data.reportDate)} 天沒有新的庫存表，資料可能不是最新的
               </p>
             )}
+            {/* 本週變停產：平常一行，點開才列出型號 */}
             {!key && newEol.length > 0 && (
-              <section className="mb-3 rounded-2xl border border-[#f87171]/40 bg-[#f87171]/10 px-4 py-3" aria-label="本週變停產" data-testid="stock-new-eol">
-                <h2 className="text-[15px] text-[#fca5a5]">
-                  本週變停產 {newEol.length} 款
-                  {data.prevReportDate && <span className="ml-2 text-[12px] text-sub">與 {shortDate(data.prevReportDate)} 庫存表相比</span>}
-                </h2>
-                <ul className="mt-2 flex flex-wrap gap-2">
-                  {newEol.map((r) => {
-                    const name = catalog?.get(modelKey(r.model))?.name
-                    return (
-                      <li key={r.model}>
-                        <button type="button" onClick={() => { setQ(r.model); setOpen(r.model) }} className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-1.5 text-left active:bg-white/[0.1]" aria-label={`${r.model}，上週${r.prev_status}，本週停產`}>
-                          <span className="block text-[14px] text-ink">{r.model}</span>
-                          <span className="block text-[12px] text-sub">{name ? `${name}・` : ''}上週{r.prev_status}</span>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
+              <section className="mb-2 rounded-2xl border border-[#f87171]/40 bg-[#f87171]/10" aria-label="本週變停產" data-testid="stock-new-eol">
+                <button type="button" onClick={() => setEolOpen((v) => !v)} aria-expanded={eolOpen} className="flex w-full items-center gap-2 px-4 py-2.5 text-left">
+                  <span className="text-[15px] text-[#fca5a5]">⚠ 本週變停產 {newEol.length} 款</span>
+                  {data.prevReportDate && <span className="text-[12px] text-sub">與 {shortDate(data.prevReportDate)} 相比</span>}
+                  <span className={`ml-auto text-sub transition-transform duration-300 ${eolOpen ? 'rotate-90' : ''}`} aria-hidden>{Icon.chevron}</span>
+                </button>
+                {eolOpen && (
+                  <ul className="hsp-reveal flex flex-wrap gap-2 px-4 pb-3">
+                    {newEol.map((r) => {
+                      const name = catalog?.get(modelKey(r.model))?.name
+                      return (
+                        <li key={r.model}>
+                          <button type="button" onClick={() => { setQ(r.model); setOpen(r.model) }} className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-1.5 text-left active:bg-white/[0.1]" aria-label={`${r.model}，上週${r.prev_status}，本週停產`}>
+                            <span className="block text-[14px] text-ink">{r.model}</span>
+                            <span className="block text-[12px] text-sub">{name ? `${name}・` : ''}上週{r.prev_status}</span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
               </section>
             )}
             {!data.reportDate ? (
               <p className="glass-card p-5 text-[15px] text-ink/80">還沒有收到庫存表。每週收到後會自動更新。</p>
             ) : (
               <>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-sub">{Icon.search}</span>
-                  <TextInput value={q} onChange={(e) => setQ(e.target.value)} placeholder="輸入型號，例如 S2220" aria-label="搜尋到貨型號" className="pl-11" autoCapitalize="characters" autoCorrect="off" />
-                </div>
-
-                {!key && (
-                  <div className="mt-3 flex gap-2" role="group" aria-label="顯示範圍">
-                    {([[false, `有到貨 ${incoming.length}`], [true, `全部 ${items.length}`]] as const).map(([v, label]) => (
-                      <button key={label} type="button" aria-pressed={all === v} onClick={() => setAll(v)} className={`h-10 rounded-full px-4 text-[14px] transition-colors duration-500 ${all === v ? 'glass-dark' : 'glass text-ink'}`}>{label}</button>
+                {/* 分類（可左右滑）＋ 右側「有到貨／全部」切換，合成一排 */}
+                <div className="flex items-center gap-2">
+                  <div className="-ml-6 flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1 pl-6 pr-6 [mask-image:linear-gradient(to_right,black_82%,transparent)]" role="group" aria-label="產品分類">
+                    {([['all', `所有分類 ${base.length}`], ...CATEGORY_ORDER.filter((c) => counts.has(c)).map((c) => [c, `${CATEGORY_LABEL[c]} ${counts.get(c)}`])] as [StockCategory | 'all', string][]).map(([c, label]) => (
+                      <button key={c} type="button" data-cat={c} aria-pressed={activeCat === c} onClick={() => { setCat(c); setOpen(null) }} className={`h-10 shrink-0 rounded-full px-4 text-[14px] transition-colors duration-500 ${activeCat === c ? 'glass-dark' : 'glass text-ink'}`}>{label}</button>
                     ))}
                   </div>
-                )}
-
-                {/* 分類：只顯示有型號的分類，數字是型號數 */}
-                <div className="-mx-6 mt-3 flex gap-2 overflow-x-auto px-6 pb-1" role="group" aria-label="產品分類">
-                  {([['all', `所有分類 ${base.length}`], ...CATEGORY_ORDER.filter((c) => counts.has(c)).map((c) => [c, `${CATEGORY_LABEL[c]} ${counts.get(c)}`])] as [StockCategory | 'all', string][]).map(([c, label]) => (
-                    <button key={c} type="button" data-cat={c} aria-pressed={activeCat === c} onClick={() => { setCat(c); setOpen(null) }} className={`h-10 shrink-0 rounded-full px-4 text-[14px] transition-colors duration-500 ${activeCat === c ? 'glass-dark' : 'glass text-ink'}`}>{label}</button>
-                  ))}
+                  {!key && (
+                    <div className="mb-1 flex shrink-0 rounded-full border border-white/15 bg-white/[0.05] p-0.5" role="group" aria-label="顯示範圍">
+                      {([[false, '有到貨', incoming.length], [true, '全部', items.length]] as const).map(([v, label, n]) => (
+                        <button key={label} type="button" aria-pressed={all === v} aria-label={`${label} ${n}`} onClick={() => setAll(v)} className={`h-9 rounded-full px-3 text-[13px] transition-colors duration-500 ${all === v ? 'bg-accent text-[#06232a]' : 'text-sub'}`}>{label}</button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <section className="glass-card mt-3 p-5" aria-label="各週到貨總量">
@@ -149,7 +178,7 @@ export function StockPage() {
                 </section>
 
                 {/* 週別表頭（下方每列格子對齊） */}
-                <div className="sticky top-0 z-10 -mx-2 mt-3 bg-canvas/90 px-2 pb-2 pt-2 backdrop-blur" aria-hidden>
+                <div className="sticky top-[calc(env(safe-area-inset-top)+64px)] z-10 -mx-2 mt-3 bg-canvas/90 px-2 pb-2 pt-2 backdrop-blur" aria-hidden>
                   <span className="text-[12px] text-sub">型號（{list.length}）・各週預計到店</span>
                   <div className="mt-1 grid gap-1.5 px-3" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0,1fr))` }}>
                     {weeks.map((d) => <span key={d} className="text-center text-[12px] tabular-nums text-sub">{shortDate(d)}</span>)}
