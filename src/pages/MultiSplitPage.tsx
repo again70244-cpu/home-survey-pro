@@ -22,7 +22,7 @@ export function MultiSplitPage() {
             </div>
             <div className="mt-1 text-[13px] text-sub">{s.indoor_counts.map((n) => `一對${CN[n] ?? n}`).join('、') || '未標示搭配方式'}</div>
 
-            <h3 className="mb-1 mt-4 text-[11px] tracking-[0.16em] text-sub">可搭配室內機（{s.indoor_units.length}）</h3>
+            <h3 className="mb-1 mt-4 text-[11px] text-sub">可搭配室內機（{s.indoor_units.length}）</h3>
             <ul className="border-t border-line">
               {s.indoor_units.map((u) => (
                 <li key={u.position} className="flex justify-between border-b border-line py-2 text-[15px]">
@@ -34,7 +34,7 @@ export function MultiSplitPage() {
 
             {s.rules.length > 0 && (
               <>
-                <h3 className="mb-1 mt-4 text-[11px] tracking-[0.16em] text-sub">容量規則</h3>
+                <h3 className="mb-1 mt-4 text-[11px] text-sub">容量規則</h3>
                 <ul className="space-y-1.5 text-[14px]">
                   {s.rules.map((r, i) => (
                     <li key={i} className="bg-sand px-3 py-2">

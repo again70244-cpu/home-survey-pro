@@ -11,7 +11,7 @@ export function StockCard({ model }: { model: string }) {
   return (
     <section className="glass-card mb-6 p-5" aria-label="集雅社到貨">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-xs font-medium tracking-[0.18em] text-sub">集雅社到貨</h2>
+        <h2 className="text-xs font-medium text-sub">集雅社到貨</h2>
         <span className="text-[12px] text-sub">{shortDate(data.reportDate)} 庫存表・預計</span>
       </div>
       {rows.length === 0 && <p className="mt-2 text-[14px] text-ink/75">庫存表中沒有這個型號</p>}

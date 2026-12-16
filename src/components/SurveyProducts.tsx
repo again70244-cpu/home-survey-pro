@@ -41,7 +41,7 @@ function SpecEditor({ sp, onClose }: { sp: SurveyProduct; onClose: () => void })
       <p className="text-xs text-sub">只影響這筆場勘的檢查與報告；產品知識庫不會改變。空白 = 使用產品知識庫的數值。</p>
       {SPEC_GROUPS.map((g) => (
         <div key={g.title} className="mt-3">
-          <h4 className="mb-1 text-[11px] tracking-[0.14em] text-sub">{g.title}</h4>
+          <h4 className="mb-1 text-[11px] text-sub">{g.title}</h4>
           {g.fields.map((f) => {
             const orig = specValueOf(sp, f).original
             return (
@@ -109,7 +109,7 @@ function ProductCard({ sp }: { sp: SurveyProduct }) {
             const x = specValueOf(sp, f)
             return (
               <div key={f} className={`rounded-2xl py-1.5 ${x.manual ? 'bg-amber-500/15' : 'bg-white/[0.06]'}`} data-spec={f} data-manual={x.manual ? 1 : 0}>
-                <div className="text-[10px] tracking-[0.14em] text-sub">{['寬', '高', '深'][i]}{x.manual && <span className="ml-1 text-oak">手動</span>}</div>
+                <div className="text-[10px] text-sub">{['寬', '高', '深'][i]}{x.manual && <span className="ml-1 text-oak">手動</span>}</div>
                 <div className={`text-xl font-light ${x.value === null ? 'text-oak' : ''}`}>{dim(x.value)}</div>
               </div>
             )
@@ -173,7 +173,7 @@ export function SurveyProducts({ surveyId, bare = false }: { surveyId: string; b
   return (
     <section className={bare ? 'pb-2' : 'glass-card my-3 p-5'} aria-label="安裝產品">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-xs font-medium tracking-[0.18em] text-sub">安裝產品（{list?.length ?? 0}）</h2>
+        <h2 className="text-xs font-medium text-sub">安裝產品（{list?.length ?? 0}）</h2>
       </div>
       {list && list.length > 0 ? (
         <ul className="mt-2">{list.map((sp) => <ProductCard key={sp.id} sp={sp} />)}</ul>

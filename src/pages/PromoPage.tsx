@@ -55,7 +55,7 @@ export function PromoPage() {
         )}
 
         <section className="glass-card p-5" aria-label="適用產品與贈品">
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">型號與贈品（{p.model_codes.length} 款）</h2>
+          <h2 className="text-xs font-medium text-sub">型號與贈品（{p.model_codes.length} 款）</h2>
           {promoTiers(p).length === 0 && <p className="mt-2 text-[14px] text-sub">沒有指定產品</p>}
           <ul className="mt-2 space-y-3">
             {promoTiers(p).map((t, i) => (

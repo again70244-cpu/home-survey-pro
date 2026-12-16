@@ -106,7 +106,7 @@ function InputField({ f, value, onSave }: { f: TemplateField; value: unknown; on
 export function FindingItem({ f }: { f: Finding }) {
   return (
     <li className={`border-l-2 px-3 py-2.5 ${LEVEL_STYLE[f.level]}`} data-level={f.level} data-finding={f.id}>
-      <div className="text-[11px] tracking-[0.12em]">{RISK_LABEL[f.level]}</div>
+      <div className="text-[11px]">{RISK_LABEL[f.level]}</div>
       <div className="mt-0.5 text-[15px] font-medium text-ink">{f.title}</div>
       <div className="mt-1 text-[13px] text-ink/80">{f.why}</div>
       <div className="mt-1 text-[12px] text-sub">依據：{f.basis}</div>
@@ -182,7 +182,7 @@ export function TemplateCheck({ def, surveyId, show }: { def: TemplateDef; surve
   return (
     <section className="glass-card my-3 p-5" aria-label={def.title}>
       <div className="flex items-baseline justify-between">
-        <h2 className="text-xs font-medium tracking-[0.18em] text-sub">{def.title}</h2>
+        <h2 className="text-xs font-medium text-sub">{def.title}</h2>
         {/* 完成度只給測試與報告用；畫面上的進度以「現場拍攝」為準，避免兩種數字 */}
         <span className="sr-only" data-testid={`${def.id}-score`}>完成度 {r!.score.percent}%</span>
       </div>

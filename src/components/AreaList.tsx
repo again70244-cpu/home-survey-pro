@@ -32,7 +32,7 @@ export function CompletenessCard({ sum }: { sum: SurveySummary }) {
   return (
     <section className="glass-card my-3 p-5" aria-label="場勘完成度">
       <div className="flex items-baseline justify-between">
-        <h2 className="text-xs font-medium tracking-[0.18em] text-sub">場勘完成度</h2>
+        <h2 className="text-xs font-medium text-sub">場勘完成度</h2>
         <span className={`text-xs ${sum.complete ? 'text-ink/75' : 'text-oak'}`}>{sum.complete ? '✓ 場勘完整' : '尚未完成'}</span>
       </div>
       <div className="mt-2 flex items-baseline gap-2">
@@ -89,13 +89,13 @@ function AddAreaSheet({ surveyId, onClose, onAdded }: { surveyId: string; onClos
     <div className="fixed inset-0 z-40 flex items-end bg-black/30" onClick={onClose}>
       <div className="w-full rounded-t-[28px] bg-[#121724]/95 px-6 pb-[calc(env(safe-area-inset-bottom)+1.25rem)] pt-6 backdrop-blur-xl" onClick={(e) => e.stopPropagation()}>
         <h3 className="mb-5 text-2xl font-light text-ink">新增場勘區域</h3>
-        <div className="text-xs tracking-[0.18em] text-sub">基本區域</div>
+        <div className="text-xs text-sub">基本區域</div>
         <div className="mt-2 grid grid-cols-3 gap-2">
           {([['balcony', '陽台'], ['elevator', '電梯'], ['stairs', '樓梯']] as const).map(([k, n]) => (
             <Button key={k} variant="secondary" onClick={() => void add(k, n)}>{n}</Button>
           ))}
         </div>
-        <div className="mt-5 text-xs tracking-[0.18em] text-sub">其他</div>
+        <div className="mt-5 text-xs text-sub">其他</div>
         <div className="mt-2 grid grid-cols-3 gap-2">
           {OTHER_AREA_PRESETS.map((n) => (
             <Button key={n} variant="secondary" onClick={() => void add('other', n)}>{n}</Button>
@@ -144,7 +144,7 @@ export function AreaList({ surveyId, sum }: { surveyId: string; sum: SurveySumma
   return (
     <div>
       <div className="flex items-baseline justify-between border-t border-line pt-5">
-        <h2 className="text-xs font-medium tracking-[0.18em] text-sub">場勘區域（{list.length}）</h2>
+        <h2 className="text-xs font-medium text-sub">場勘區域（{list.length}）</h2>
         {list.length > 1 && !compact && (
           <button onClick={() => setSorting((v) => !v)} className="glass inline-flex h-10 items-center justify-center rounded-full px-4 text-[13px] text-ink">
             {sorting ? '完成排序' : '調整排序'}

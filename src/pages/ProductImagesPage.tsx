@@ -76,7 +76,7 @@ export function ProductImagesPage() {
         <PageTitle title="管理圖片" meta={<span>{model}</span>} />
 
         <section className="glass-card p-5" aria-label="這個型號的圖片">
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">這個型號的圖片（{mine.length + sheet.length}）</h2>
+          <h2 className="text-xs font-medium text-sub">這個型號的圖片（{mine.length + sheet.length}）</h2>
           {mine.length + sheet.length === 0 && <p className="mt-2 text-[14px] text-sub">還沒有圖片</p>}
           <ul className="mt-3 space-y-3">
             {mine.map((m, i) => (
@@ -103,7 +103,7 @@ export function ProductImagesPage() {
         </section>
 
         <section className="glass-card mt-3 p-5" aria-label="新增圖片">
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">新增圖片</h2>
+          <h2 className="text-xs font-medium text-sub">新增圖片</h2>
           {files.length > 0 && (
             <>
               <ul className="mt-3 grid grid-cols-3 gap-2">

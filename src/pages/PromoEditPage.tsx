@@ -126,7 +126,7 @@ export function PromoEditPage() {
 
         <section className="glass-card mt-3 p-5" aria-label="活動圖片">
           <div className="flex items-baseline justify-between">
-            <h2 className="text-xs font-medium tracking-[0.18em] text-sub">圖片（{imgs.length} / {MAX_IMAGES}）</h2>
+            <h2 className="text-xs font-medium text-sub">圖片（{imgs.length} / {MAX_IMAGES}）</h2>
           </div>
           {imgs.length > 0 && (
             <ul className="mt-3 grid grid-cols-3 gap-2">
@@ -146,7 +146,7 @@ export function PromoEditPage() {
         </section>
 
         <section className="glass-card mt-3 p-5" aria-label="型號與贈品">
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">型號與贈品（{allModels.length} 款）</h2>
+          <h2 className="text-xs font-medium text-sub">型號與贈品（{allModels.length} 款）</h2>
           <p className="mt-1 text-[12px] text-sub">一列＝哪些型號送什麼。送一樣東西的型號放同一列；儲存時贈品相同的列會自動合併。</p>
           <ul className="mt-3 space-y-3">
             {tiers.map((t, i) => (

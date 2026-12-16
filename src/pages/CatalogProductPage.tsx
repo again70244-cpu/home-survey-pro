@@ -25,12 +25,12 @@ export function SpecTable({ p }: { p: Pick<CatalogProduct, 'install_extra'> & Pa
         if (!shown.length) return null
         return (
           <section key={g.title}>
-            <h3 className="mb-1 text-[11px] tracking-[0.16em] text-sub">{g.title}</h3>
+            <h3 className="mb-1 text-[11px] text-sub">{g.title}</h3>
             {isBody ? (
               <div className="grid grid-cols-3 border-y border-ink">
                 {shown.map(({ f, v }, i) => (
                   <div key={f} className={`py-2.5 ${i ? 'pl-2.5' : ''} ${i < 2 ? 'border-r border-line pr-2.5' : ''} ${v === null ? 'bg-sand' : ''}`}>
-                    <div className="text-[10px] tracking-[0.14em] text-sub">{SPEC_LABELS[f]}</div>
+                    <div className="text-[10px] text-sub">{SPEC_LABELS[f]}</div>
                     <div className={`text-[26px] font-light tabular-nums ${v === null ? 'text-oak text-base' : ''}`}>{v === null ? '未提供' : v}<span className="ml-1 text-xs text-sub">{v === null ? '' : 'cm'}</span></div>
                   </div>
                 ))}
@@ -126,7 +126,7 @@ export function CatalogProductPage() {
         <StockCard model={p.model_code} />
 
         <section className="glass-card my-3 p-5" aria-label="安裝資訊">
-          <h2 className="mb-4 text-xs font-medium tracking-[0.18em] text-sub">安裝資訊</h2>
+          <h2 className="mb-4 text-xs font-medium text-sub">安裝資訊</h2>
           {p.data_quality === 'missing' ? (
             <p className="bg-sand py-5 text-center text-sm text-oak">Google Sheets 尚未提供此產品的安裝尺寸</p>
           ) : (
@@ -157,14 +157,14 @@ export function CatalogProductPage() {
 
         {systems.length > 0 && (
           <section className="glass-card my-3 p-5">
-            <h2 className="mb-2 text-xs font-medium tracking-[0.18em] text-sub">可搭配一對多室外機</h2>
+            <h2 className="mb-2 text-xs font-medium text-sub">可搭配一對多室外機</h2>
             <ul>{systems.map((s) => <li key={s.id}><Link to="/catalog/multi-split" className="text-[15px] underline underline-offset-4">{s.model_code}{s.capacity_kw ? `（${s.capacity_kw}KW）` : ''}</Link></li>)}</ul>
           </section>
         )}
 
         {(p.link_urls.length > 0 || p.video_urls.length > 0) && (
           <section className="glass-card my-3 p-5">
-            <h2 className="mb-2 text-xs font-medium tracking-[0.18em] text-sub">相關連結</h2>
+            <h2 className="mb-2 text-xs font-medium text-sub">相關連結</h2>
             <ul className="space-y-2 text-[15px]">
               {p.link_urls.map((u) => <li key={u}><a href={u} target="_blank" rel="noreferrer" className="break-all underline underline-offset-4">{u}</a></li>)}
               {p.video_urls.map((u) => <li key={u}><a href={u} target="_blank" rel="noreferrer" className="break-all underline underline-offset-4">▶ 影片：{u}</a></li>)}
@@ -172,16 +172,22 @@ export function CatalogProductPage() {
           </section>
         )}
 
-        <section className="glass-card my-3 p-5">
-          <h2 className="mb-2 text-xs font-medium tracking-[0.18em] text-sub">保養說明</h2>
-          <p className={`whitespace-pre-wrap text-[15px] ${p.maintenance_notes ? '' : 'text-sub'}`}>{p.maintenance_notes || 'Google Sheets 尚未提供'}</p>
-        </section>
+        {p.maintenance_notes && (
+          <section className="glass-card my-3 p-5">
+            <h2 className="mb-2 text-xs font-medium text-sub">保養說明</h2>
+            <p className="whitespace-pre-wrap text-[15px]">{p.maintenance_notes}</p>
+          </section>
+        )}
 
-        <section className="glass-card my-3 p-5 text-[13px] text-sub">
-          <div className="flex justify-between"><span>規格最後更新</span><span>{fmtTime(p.spec_updated_at)}</span></div>
-          <div className="flex justify-between"><span>最後同步</span><span>{fmtTime(p.last_synced_at)}</span></div>
-          <div className="flex justify-between"><span>資料來源</span><span>Google Sheets「報價」第 {p.source_row ?? '—'} 列</span></div>
-        </section>
+        {/* 系統資訊：平常收起，需要時再看 */}
+        <details className="my-3 px-1 text-[13px] text-sub">
+          <summary className="cursor-pointer py-2">資料來源與更新時間</summary>
+          <div className="space-y-1 pb-2 pt-1">
+            <div className="flex justify-between"><span>規格最後更新</span><span>{fmtTime(p.spec_updated_at)}</span></div>
+            <div className="flex justify-between"><span>最後同步</span><span>{fmtTime(p.last_synced_at)}</span></div>
+            <div className="flex justify-between"><span>資料來源</span><span>Google Sheets「報價」第 {p.source_row ?? '—'} 列</span></div>
+          </div>
+        </details>
       </main>
       {viewerAt !== undefined && viewerUrls[viewerAt] && (
         <ImageViewer

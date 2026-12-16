@@ -115,7 +115,8 @@ export function SurveyDetailPage() {
         )}
       </main>
       <BottomBar>
-        <Button className="h-14 w-full" onClick={() => nav(`/survey/${s.id}/report`)}>
+        {/* 有「開始現場拍攝」時它是主要動作，報告按鈕降一級 */}
+        <Button variant={fieldMode ? 'secondary' : 'primary'} className="h-14 w-full" onClick={() => nav(`/survey/${s.id}/report`)}>
           產生場勘報告
         </Button>
       </BottomBar>

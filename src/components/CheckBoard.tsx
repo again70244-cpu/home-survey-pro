@@ -138,7 +138,7 @@ export function CheckBoard({
       <ul key={sel ?? 'none'} className={selected ? 'hsp-reveal mt-3 space-y-2' : 'hidden'} aria-label="檢查結果">
         {result.findings.map((f) => (
           <li key={f.id} hidden={groupOf.get(f.id) !== sel} className={`rounded-2xl border px-3.5 py-2.5 ${ITEM[f.level]}`} data-finding={f.id} data-level={f.level}>
-            <div className="text-[11px] tracking-[0.12em] text-sub">{RISK_LABEL[f.level]}</div>
+            <div className="text-[11px] text-sub">{RISK_LABEL[f.level]}</div>
             <div className="mt-0.5 text-[15px] text-ink">{f.title}</div>
             <div className="mt-1 text-[13px] text-ink/75">{f.why}</div>
             <div className="mt-1 text-[13px] text-ink">建議：{f.suggestion}</div>

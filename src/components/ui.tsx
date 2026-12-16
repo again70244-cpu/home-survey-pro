@@ -4,7 +4,7 @@ import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, TextareaHTML
 
 type Variant = 'primary' | 'secondary' | 'danger' | 'ghost'
 const variants: Record<Variant, string> = {
-  primary: 'glass-dark tracking-[0.08em] disabled:opacity-40',
+  primary: 'glass-dark tracking-[0.02em] disabled:opacity-40',
   secondary: 'glass text-ink disabled:opacity-40',
   danger: 'glass text-red-700 disabled:opacity-40',
   ghost: 'rounded-full text-ink active:bg-white/10',
@@ -32,7 +32,7 @@ export function Card({ children, className = '' }: { children: ReactNode; classN
 export function SectionLabel({ children, right }: { children: ReactNode; right?: ReactNode }) {
   return (
     <div className="mb-3 flex items-baseline justify-between">
-      <h2 className="text-xs font-medium tracking-[0.18em] text-sub">{children}</h2>
+      <h2 className="text-xs font-medium text-sub">{children}</h2>
       {right}
     </div>
   )
@@ -41,7 +41,7 @@ export function SectionLabel({ children, right }: { children: ReactNode; right?:
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1 block text-xs tracking-[0.12em] text-sub">
+      <span className="mb-1 block text-xs text-sub">
         {label}
         {hint && <span className="ml-1.5 tracking-normal text-ink/40">{hint}</span>}
       </span>
@@ -179,7 +179,7 @@ export function TextButton({ children, className = '', ...rest }: ButtonHTMLAttr
 /** raised：頁面有底部分頁時，按鈕放在分頁上方 */
 export function BottomBar({ children, raised = false }: { children: ReactNode; raised?: boolean }) {
   return (
-    <div className={`pointer-events-none fixed inset-x-0 z-20 px-4 pt-3 ${raised ? 'bottom-16 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]' : 'bottom-0 pb-[calc(env(safe-area-inset-bottom)+1rem)]'}`}>
+    <div className={`pointer-events-none fixed inset-x-0 z-20 bg-gradient-to-t from-canvas from-55% to-transparent px-4 pt-6 ${raised ? 'bottom-16 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]' : 'bottom-0 pb-[calc(env(safe-area-inset-bottom)+1rem)]'}`}>
       <div className="pointer-events-auto mx-auto max-w-2xl">{children}</div>
     </div>
   )

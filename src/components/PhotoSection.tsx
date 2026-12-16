@@ -152,7 +152,7 @@ export function PhotoSection({ areaId, bare = false }: { areaId: string; bare?: 
   return (
     <Wrap>
       <div className="mb-2.5 flex items-baseline justify-between">
-        <h2 className="text-[11px] tracking-[0.16em] text-sub">現場照片{photos?.length ? `（${photos.length}）` : ''}</h2>
+        <h2 className="text-[11px] text-sub">現場照片{photos?.length ? `（${photos.length}）` : ''}</h2>
         {failed && (
           <button onClick={() => void retrySync()} className="glass inline-flex h-10 items-center justify-center rounded-full px-4 text-[13px] text-red-700">
             重新上傳

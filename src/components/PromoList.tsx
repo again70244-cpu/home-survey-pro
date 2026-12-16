@@ -128,7 +128,7 @@ export function ProductPromos({ model }: { model: string }) {
   if (!list.length) return null
   return (
     <section className="glass-card mb-6 p-4" aria-label="這個產品的活動">
-      <h2 className="mb-2 text-xs font-medium tracking-[0.18em] text-sub">活動</h2>
+      <h2 className="mb-2 text-xs font-medium text-sub">活動</h2>
       <ul className="space-y-1.5">
         {list.map((p) => {
           const gift = giftFor(p, model)

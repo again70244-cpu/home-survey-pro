@@ -56,7 +56,8 @@ const seen = (p, t, n = 15000) => p.getByText(t).first().waitFor({ timeout: n })
   check(await p.getByLabel('產品圖片').locator('img').count() === 2, '顯示 2 張產品圖片');
   await p.getByRole('button', { name: '查看試算表原文' }).click();
   check(await seen(p, '外箱尺寸寬75;高200;深86'), '可查看試算表原文');
-  check(await seen(p, '規格最後更新'), '顯示規格最後更新時間');
+  await p.getByText('資料來源與更新時間').click();
+  check(await seen(p, '規格最後更新'), '顯示規格最後更新時間（點「資料來源與更新時間」展開）');
   await p.screenshot({ path: S + '/p2/shots/2-detail.png', fullPage: true });
   await p.goBack();
   await p.getByLabel('搜尋產品型號').fill('GR-AQC'); await p.getByText('GR-AQC82BS').first().click();

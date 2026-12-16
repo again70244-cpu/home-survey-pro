@@ -91,7 +91,7 @@ export function SettingsPage() {
         {busy && <div className="border-l-2 border-ink bg-sand px-3.5 py-3 text-sm text-ink">{busy}</div>}
 
         <Card>
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">帳號</h2>
+          <h2 className="text-xs font-medium text-sub">帳號</h2>
           <p className="mt-1 break-all text-lg font-light text-ink">{user?.email}</p>
           {pwa.canInstall && !pwa.installed && (
             <Button className="mt-3 w-full" onClick={() => void promptInstall()}>安裝到主畫面</Button>
@@ -102,7 +102,7 @@ export function SettingsPage() {
         <SoundCard />
 
         <Card>
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">同步狀態</h2>
+          <h2 className="text-xs font-medium text-sub">同步狀態</h2>
           <dl className="mt-2 space-y-1 text-sm">
             <div className="flex justify-between"><dt className="text-sub">狀態</dt><dd className="font-medium">{{ idle: '正常', syncing: '同步中', offline: '離線（等待網路）', error: '同步失敗' }[sync.phase]}</dd></div>
             <div className="flex justify-between"><dt className="text-sub">尚未同步</dt><dd className="font-medium">{sync.pending} 筆</dd></div>
@@ -111,14 +111,14 @@ export function SettingsPage() {
             {sync.lastError && <div className="break-words text-red-600">錯誤：{sync.lastError}</div>}
           </dl>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <Button variant="secondary" onClick={() => void retrySync()}>立即同步／重試</Button>
+            <Button variant="secondary" onClick={() => void retrySync()}>立即同步</Button>
             <Button variant="secondary" disabled={!sync.conflicts} onClick={() => nav('/conflicts')}>處理衝突</Button>
           </div>
         </Card>
 
         {usage && (
           <Card>
-            <h2 className="text-xs font-medium tracking-[0.18em] text-sub">照片空間</h2>
+            <h2 className="text-xs font-medium text-sub">照片空間</h2>
             {(() => {
               const LIMIT = 1024 ** 3
               const pct = Math.min(100, (usage.bytes / LIMIT) * 100)
@@ -138,7 +138,7 @@ export function SettingsPage() {
         )}
 
         <Card>
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">資料備份</h2>
+          <h2 className="text-xs font-medium text-sub">資料備份</h2>
           <p className="mt-1 text-sm text-sub">雲端同步之外的完整備份，建議定期保存一份到電腦或雲端硬碟。</p>
           <div className="mt-3 space-y-2">
             <Button className="w-full" disabled={!!busy} onClick={() => void onZip()}>匯出完整備份（ZIP，含原始照片）</Button>
@@ -187,7 +187,7 @@ function SoundCard() {
     <Card>
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h2 className="text-xs font-medium tracking-[0.18em] text-sub">按鍵音效</h2>
+          <h2 className="text-xs font-medium text-sub">按鍵音效</h2>
           <p className="mt-1 text-[14px] text-ink/75">按下按鈕時發出輕柔的「嗒」聲；iPhone 靜音時不會出聲</p>
         </div>
         <button

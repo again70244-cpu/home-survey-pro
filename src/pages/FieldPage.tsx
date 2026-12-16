@@ -358,7 +358,7 @@ export function FieldPage() {
               <ul className="mt-2.5 space-y-2">
                 {important.slice(0, 4).map((f) => (
                   <li key={f.id} className={`rounded-2xl border px-3.5 py-2.5 ${LEVEL_TONE[f.level]}`} data-finding={f.id} data-level={f.level}>
-                    <div className="text-[11px] tracking-[0.12em] text-sub">{RISK_LABEL[f.level]}</div>
+                    <div className="text-[11px] text-sub">{RISK_LABEL[f.level]}</div>
                     <div className="text-[16px]">{f.title}</div>
                     <div className="text-[13px] text-ink/75">{f.suggestion}</div>
                   </li>
@@ -369,7 +369,7 @@ export function FieldPage() {
             )}
           </section>
         </main>
-        <div className="fixed inset-x-0 bottom-0 z-20 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3">
+        <div className="fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-canvas from-55% to-transparent px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-6">
           <div className="mx-auto max-w-2xl space-y-2">
             <button type="button" onClick={() => nav(`/survey/${id}/report`)} className="glass-dark h-14 w-full rounded-full text-[17px] tracking-[0.06em]">產生場勘報告</button>
             <button type="button" onClick={back} className="glass h-12 w-full rounded-full text-[15px] text-ink">回到場勘頁</button>
@@ -453,7 +453,7 @@ export function FieldPage() {
                     <NoteField key={target.id} area={target} />
                   </>
                 ) : (
-                  <button type="button" onClick={() => void createTarget()} className="glass-dark flex h-14 w-full items-center justify-center gap-2 rounded-full text-[16px]">
+                  <button type="button" onClick={() => void createTarget()} className="glass flex h-14 w-full items-center justify-center gap-2 rounded-full border border-accent/40 text-[16px] text-ink">
                     {Icon.plus}
                     新增「{step.dims.target === 'install' ? def.installAreaName ?? '安裝位置' : step.dims.target === 'door' ? '大門' : passageKind === 'stairs' ? '樓梯' : '電梯'}」並開始量測
                   </button>
@@ -465,7 +465,7 @@ export function FieldPage() {
               <ul className="space-y-2" aria-label="這一步的提醒">
                 {related.map((f) => (
                   <li key={f.id} className={`rounded-2xl border px-3.5 py-2.5 ${LEVEL_TONE[f.level]}`} data-finding={f.id} data-level={f.level}>
-                    <div className="text-[11px] tracking-[0.12em] text-sub">{RISK_LABEL[f.level]}</div>
+                    <div className="text-[11px] text-sub">{RISK_LABEL[f.level]}</div>
                     <div className="text-[15px]">{f.title}</div>
                     <div className="text-[13px] text-ink/75">{f.why}</div>
                   </li>
@@ -506,7 +506,7 @@ export function FieldPage() {
         <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" data-testid="field-shot-input" onChange={(e) => { void onFile(e.target.files); e.target.value = '' }} />
       </main>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-3">
+      <div className="fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-canvas from-55% to-transparent px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-6">
         <div className="mx-auto flex max-w-2xl gap-2">
           {idx > 0 && (
             <button type="button" onClick={() => go(idx - 1)} aria-label="上一步" className="glass flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-ink">{Icon.back}</button>

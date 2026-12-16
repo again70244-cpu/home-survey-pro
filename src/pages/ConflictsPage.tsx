@@ -35,7 +35,7 @@ function ConflictCard({ c }: { c: ConflictItem }) {
 
   return (
     <Card>
-      <div className="text-xs font-medium tracking-[0.18em] text-sub">{TABLE_LABEL[c.table]}</div>
+      <div className="text-xs font-medium text-sub">{TABLE_LABEL[c.table]}</div>
       <div className="mt-0.5 text-xl font-light text-ink">{title || '（未命名）'}</div>
       <div className="mt-3">
         <div className="grid grid-cols-[5.5rem_1fr_1fr] border-b border-line text-xs text-sub">

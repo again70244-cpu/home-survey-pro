@@ -155,7 +155,7 @@ export function AreaEditorCard({ s, index, total, sorting }: { s: AreaStatus; in
                   key={d.key}
                   className={`block rounded-2xl border px-3 py-2.5 focus-within:border-ink/40 ${empty ? 'border-white/[0.12] bg-white/[0.04]' : 'border-white/[0.12] bg-white/[0.08]'}`}
                 >
-                  <span className="flex items-baseline justify-between text-[10px] tracking-[0.14em] text-sub">
+                  <span className="flex items-baseline justify-between text-[10px] text-sub">
                     <span>{d.label} {DIM_EN[d.key]}</span>
                     {err ? <span className="tracking-normal text-red-700">{err}</span> : !empty && <span className="tracking-normal">cm</span>}
                   </span>

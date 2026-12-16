@@ -36,7 +36,7 @@ function FieldCard({ def, surveyId }: { def: TemplateDef; surveyId: string }) {
           <text x="34" y="39" textAnchor="middle" fill="currentColor" fontSize="15" fontWeight="500">{done}/{total}</text>
         </svg>
         <div className="min-w-0 flex-1">
-          <div className="text-[12px] tracking-[0.14em] text-sub">{next ? `${shortTitle}・下一步` : `${shortTitle}・現場拍攝`}</div>
+          <div className="text-[12px] text-sub">{next ? `${shortTitle}・下一步` : `${shortTitle}・現場拍攝`}</div>
           <div className="mt-0.5 text-[20px]" data-testid={`${def.id}-field-next`}>{next ? next.title : '全部完成'}</div>
           <div className="mt-0.5 truncate text-[13px] text-ink/75">{next ? next.hint : noPhoto ? `還有 ${noPhoto} 步沒拍照` : '量測與照片都完成了'}</div>
         </div>

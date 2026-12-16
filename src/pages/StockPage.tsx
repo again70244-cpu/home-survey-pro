@@ -145,7 +145,7 @@ export function StockPage() {
 
                 <section className="glass-card mt-3 p-5" aria-label="各週到貨總量">
                   <div className="flex items-baseline justify-between">
-                    <h2 className="text-[13px] tracking-[0.12em] text-sub">{activeCat !== 'all' ? CATEGORY_LABEL[activeCat] : key ? '搜尋結果' : all ? '全部型號' : '有到貨的型號'}・各週預計到店（台）</h2>
+                    <h2 className="text-[13px] text-sub">{activeCat !== 'all' ? CATEGORY_LABEL[activeCat] : key ? '搜尋結果' : all ? '全部型號' : '有到貨的型號'}・各週預計到店（台）</h2>
                     <span className="text-[13px] tabular-nums text-ink" data-testid="stock-total">共 {weekTotals.reduce((a, b) => a + b, 0)} 台</span>
                   </div>
                   <WeekBars weekDates={weeks} values={weekTotals} label="各週到貨總量" />

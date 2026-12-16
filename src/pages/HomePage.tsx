@@ -31,6 +31,13 @@ export function HomePage() {
     [userId],
   )
 
+  // 每筆場勘的照片數（清單上直接看到進度）
+  const photoCounts = useLiveQuery(async () => {
+    const m = new Map<string, number>()
+    await db.survey_photos.where('user_id').equals(userId).each((p) => { if (!p.deleted_at) m.set(p.survey_id, (m.get(p.survey_id) ?? 0) + 1) })
+    return m
+  }, [userId])
+
   const filtered = useMemo(() => {
     const k = normalize(q)
     if (!surveys || !k) return surveys
@@ -67,14 +74,15 @@ export function HomePage() {
           <ul className="glass-card mt-4 px-4">
             {filtered.map((s) => (
               <li key={s.id} className="border-b border-line">
-                <Link to={`/survey/${s.id}`} className="flex items-center gap-3 py-5 active:bg-sand">
+                <Link to={`/survey/${s.id}`} className="flex items-center gap-3 py-3.5 active:bg-sand">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-baseline justify-between gap-3">
-                      <span className="truncate text-xl font-normal text-ink">{s.customer_name || '（未填姓名）'}</span>
-                      <span className="shrink-0 text-xs tracking-wider text-sub">{formatDate(s.survey_date)}</span>
+                      <span className="truncate text-[17px] text-ink">{s.customer_name || '（未填姓名）'}</span>
+                      <span className="shrink-0 text-[12px] tabular-nums text-sub">{formatDate(s.survey_date)}</span>
                     </div>
-                    <div className="mt-1.5 flex items-center gap-4 text-[13px] text-ink/75">
+                    <div className="mt-1 flex items-center gap-3 text-[13px] text-ink/75">
                       <span className="shrink-0">{s.product_model || '未填型號'}</span>
+                      <span className="shrink-0 text-sub" data-testid="row-photos">照片 {photoCounts?.get(s.id) ?? 0}</span>
                       {s.customer_address && <span className="truncate text-sub">{s.customer_address}</span>}
                     </div>
                     {(s._dirty || s._syncError || conflictIds?.has(s.id)) && (
