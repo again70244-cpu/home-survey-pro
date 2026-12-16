@@ -73,7 +73,7 @@ export function ProductImagesPage() {
     <div className="min-h-dvh pb-32">
       <TopBar left={<IconButton label="返回" onClick={() => nav(-1)}>{Icon.back}返回</IconButton>} />
       <main className="mx-auto max-w-2xl px-6">
-        <PageTitle eyebrow="PRODUCT IMAGES" title="管理圖片" meta={<span>{model}</span>} />
+        <PageTitle title="管理圖片" meta={<span>{model}</span>} />
 
         <section className="glass-card p-5" aria-label="這個型號的圖片">
           <h2 className="text-xs font-medium tracking-[0.18em] text-sub">這個型號的圖片（{mine.length + sheet.length}）</h2>

@@ -10,7 +10,7 @@ import { db } from '../db/db'
 import { getCatalogMeta, refreshCatalog, useCatalogSyncState } from '../catalog/catalogSync'
 import { catalogStats, fmtTime, QUALITY_LABEL, searchProducts } from '../catalog/search'
 import type { CatalogProduct } from '../catalog/types'
-import { Icon, PageTitle, TextButton, TextInput, TopBar } from '../components/ui'
+import { Icon, SettingsButton, StickySearch, TabHeader } from '../components/ui'
 
 function QualityTag({ q }: { q: CatalogProduct['data_quality'] }) {
   const cls = q === 'complete' ? 'text-ink/75' : q === 'missing' ? 'text-oak' : 'text-red-700'
@@ -38,48 +38,66 @@ export function ProductImage({ url, className = '' }: { url?: string; className?
   )
 }
 
+/** 2026-12-05T01:23:00Z → 12/5（本地時間） */
+const shortDay = (iso?: string | null) => {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  return `${d.getMonth() + 1}/${d.getDate()}`
+}
+
+/** 產品資料同步：平常收成一行（款數・最近同步），點開才看細節；失敗、離線的提醒一律顯示 */
 function SyncStatus({ products }: { products: CatalogProduct[] }) {
   const sync = useCatalogSyncState()
   const meta = useLiveQuery(() => getCatalogMeta(), [])
+  const [open, setOpen] = useState(false)
   const st = catalogStats(products)
   const last = meta?.lastAttempt
   const ok = last ? last.status === 'success' || last.status === 'unchanged' : null
+  const busy = sync.phase === 'checking' || sync.phase === 'downloading'
+  const status = ok === null ? '尚未同步' : ok ? '成功' : last?.status === 'rejected' ? '已拒絕（保護機制）' : '失敗'
   return (
-    <section className="border-y border-line py-4" aria-label="同步狀態">
-      <div className="flex items-baseline justify-between">
-        <h2 className="text-xs font-medium tracking-[0.18em] text-sub">資料同步</h2>
-        <button onClick={() => void refreshCatalog(true)} className="glass inline-flex h-10 items-center justify-center rounded-full px-4 text-[13px] text-ink disabled:opacity-40" disabled={sync.phase === 'checking' || sync.phase === 'downloading'}>
+    <section className="mt-2 rounded-2xl border border-white/10 bg-white/[0.04]" aria-label="同步狀態">
+      <div className="flex items-center gap-2 py-1 pl-4 pr-1.5">
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left text-[13px]">
+          <span className="min-w-0 truncate text-sub">
+            {st.total} 款・{shortDay(meta?.lastSuccess?.finished_at)} 同步<span className={ok === false ? 'text-red-700' : ''}>{status}</span>
+          </span>
+          <span className={`shrink-0 text-sub transition-transform duration-300 ${open ? 'rotate-90' : ''}`} aria-hidden>{Icon.chevron}</span>
+        </button>
+        <button type="button" onClick={() => void refreshCatalog(true)} className="h-9 shrink-0 rounded-full px-3 text-[13px] text-accent active:bg-white/10 disabled:opacity-40" disabled={busy}>
           {sync.phase === 'checking' ? '檢查中…' : sync.phase === 'downloading' ? '下載中…' : '重新整理'}
         </button>
       </div>
-      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
-        <dt className="text-sub">最近同步</dt>
-        <dd className="text-right">{fmtTime(meta?.lastSuccess?.finished_at)}</dd>
-        <dt className="text-sub">同步狀態</dt>
-        <dd className={`text-right ${ok === false ? 'text-red-700' : ''}`}>
-          {ok === null ? '尚未同步' : ok ? '成功' : last?.status === 'rejected' ? '已拒絕（保護機制）' : '失敗'}
-        </dd>
-        <dt className="text-sub">這台裝置下載於</dt>
-        <dd className="text-right">{fmtTime(meta?.downloadedAt)}</dd>
-      </dl>
-      {ok === false && <p className="mt-2 text-[13px] text-red-700">最近一次同步沒有成功，目前顯示的是最後一次成功同步的資料。{last?.error ? `（${last.error}）` : ''}</p>}
-      {sync.phase === 'offline' && <p className="mt-2 text-[13px] text-oak">離線中，顯示這台裝置最後下載的資料</p>}
-      {sync.phase === 'error' && <p className="mt-2 text-[13px] text-red-700">下載失敗：{sync.error}（仍顯示既有資料）</p>}
-      <div className="glass-card mt-4 grid grid-cols-4 p-2 text-center">
-        {(
-          [
-            ['產品', st.total],
-            ['有安裝尺寸', st.withInstall],
-            ['缺少安裝', st.missing],
-            ['資料異常', st.abnormal],
-          ] as const
-        ).map(([l, n], i) => (
-          <div key={l} className={`py-2.5 ${i < 3 ? 'border-r border-line' : ''}`}>
-            <div className="text-2xl font-light tabular-nums">{n}</div>
-            <div className="text-[11px] text-sub">{l}</div>
+      {open && (
+        <div className="hsp-reveal border-t border-white/10 px-4 pb-3 pt-2">
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
+            <dt className="text-sub">最近同步</dt>
+            <dd className="text-right">{fmtTime(meta?.lastSuccess?.finished_at)}</dd>
+            <dt className="text-sub">同步狀態</dt>
+            <dd className={`text-right ${ok === false ? 'text-red-700' : ''}`}>{status}</dd>
+            <dt className="text-sub">這台裝置下載於</dt>
+            <dd className="text-right">{fmtTime(meta?.downloadedAt)}</dd>
+          </dl>
+          <div className="mt-3 grid grid-cols-4 rounded-xl bg-white/[0.04] p-1 text-center">
+            {(
+              [
+                ['產品', st.total],
+                ['有安裝尺寸', st.withInstall],
+                ['缺少安裝', st.missing],
+                ['資料異常', st.abnormal],
+              ] as const
+            ).map(([l, n], i) => (
+              <div key={l} className={`py-2 ${i < 3 ? 'border-r border-line' : ''}`}>
+                <div className="text-xl font-light tabular-nums">{n}</div>
+                <div className="text-[11px] text-sub">{l}</div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </div>
+      )}
+      {ok === false && <p className="px-4 pb-3 text-[13px] text-red-700">最近一次同步沒有成功，目前顯示的是最後一次成功同步的資料。{last?.error ? `（${last.error}）` : ''}</p>}
+      {sync.phase === 'offline' && <p className="px-4 pb-3 text-[13px] text-oak">離線中，顯示這台裝置最後下載的資料</p>}
+      {sync.phase === 'error' && <p className="px-4 pb-3 text-[13px] text-red-700">下載失敗：{sync.error}（仍顯示既有資料）</p>}
     </section>
   )
 }
@@ -105,30 +123,33 @@ export function CatalogPage() {
 
   return (
     <div className="min-h-dvh pb-28">
-      <TopBar
-        right={<TextButton onClick={() => nav('/catalog/multi-split')}>一對多搭配</TextButton>}
-      />
+      <TabHeader title="LG 產品知識庫" right={<SettingsButton onClick={() => nav('/settings')} />} />
+      <StickySearch value={q} onChange={setQ} placeholder="搜尋型號，例如 S2220、R723" label="搜尋產品型號" upper />
       <main className="mx-auto max-w-2xl px-6">
-        <PageTitle eyebrow="LG PRODUCT KNOWLEDGE BASE" title="LG 產品知識庫" />
-        <SyncStatus products={products ?? []} />
-        <MigrateImages products={products ?? []} media={media} />
-        <PromoSection />
+        {/* 搜尋時只看結果；沒搜尋時才顯示同步狀態、圖片搬移提示與活動 */}
+        {!q && (
+          <>
+            <SyncStatus products={products ?? []} />
+            <MigrateImages products={products ?? []} media={media} />
+            <PromoSection />
+          </>
+        )}
 
-        <div className="relative mt-5">
-          <span className="pointer-events-none absolute left-0 top-1/2 -translate-y-1/2 text-sub">{Icon.search}</span>
-          <TextInput type="search" placeholder="搜尋型號，例如 S2220、R723" value={q} onChange={(e) => setQ(e.target.value)} className="pl-8" aria-label="搜尋產品型號" />
-        </div>
         <div className="-mx-6 mt-3 flex gap-2 overflow-x-auto px-6 pb-1" role="group" aria-label="分類">
           <button className={chip(!cat)} onClick={() => setCat(null)}>全部</button>
           {categories.map(([c, n]) => (
             <button key={c} className={chip(cat === c)} onClick={() => setCat(cat === c ? null : c)}>{c}（{n}）</button>
           ))}
         </div>
-        <div className="mt-2 flex gap-4 text-[13px]" role="group" aria-label="安裝資料">
+        <div className="-mx-6 mt-2 flex gap-2 overflow-x-auto whitespace-nowrap px-6 text-[13px]" role="group" aria-label="安裝資料">
           {([['all', '全部'], ['with', '有安裝尺寸'], ['missing', '缺少安裝資料'], ...(abnormalCount ? [['abnormal', `資料異常 ${abnormalCount}`] as const] : [])] as const).map(([k, l]) => (
-            <button key={k} onClick={() => setQuality(k)} className={`rounded-full px-3 py-1 ${quality === k ? 'glass-dark' : 'text-sub'}`}>{l}</button>
+            <button key={k} onClick={() => setQuality(k)} className={`shrink-0 rounded-full px-3 py-1.5 ${quality === k ? 'glass-dark' : 'text-sub'}`}>{l}</button>
           ))}
         </div>
+        {!q && <button type="button" onClick={() => nav('/catalog/multi-split')} className="mt-2 flex w-full items-center justify-between rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-2.5 text-left text-[14px] text-ink active:bg-white/[0.08]">
+          <span>一對多冷氣搭配<span className="ml-2 text-[12px] text-sub">室外機可搭配哪些室內機</span></span>
+          <span className="text-sub" aria-hidden>{Icon.chevron}</span>
+        </button>}
 
         {products === undefined ? (
           <p className="py-10 text-center text-sub">讀取中…</p>

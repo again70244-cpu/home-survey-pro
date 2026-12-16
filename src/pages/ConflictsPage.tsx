@@ -69,7 +69,7 @@ export function ConflictsPage() {
     <div className="min-h-dvh pb-10">
       <TopBar left={<IconButton label="返回" onClick={() => nav(-1)}>{Icon.back}返回</IconButton>} />
       <main className="mx-auto max-w-2xl space-y-4 px-6">
-        <PageTitle eyebrow="SYNC CONFLICTS" title="版本衝突" />
+        <PageTitle title="版本衝突" />
         <p className="text-sm text-sub">以下資料在這台裝置與其他裝置都被修改過。系統沒有自動覆蓋任何一邊，請逐筆選擇要保留的版本。</p>
         {list?.length === 0 && <p className="py-10 text-center text-sub">沒有待處理的衝突 👍</p>}
         {list?.map((c) => <ConflictCard key={c.key} c={c} />)}

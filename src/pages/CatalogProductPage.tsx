@@ -102,7 +102,7 @@ export function CatalogProductPage() {
       <TopBar left={<IconButton label="返回" onClick={() => nav(-1)}>{Icon.back}產品</IconButton>} />
       <main className="mx-auto max-w-2xl px-6">
         <PageTitle
-          eyebrow={p.category ?? 'LG PRODUCT'}
+          eyebrow={p.category ?? undefined}
           title={p.model_code}
           meta={<span className={p.data_quality === 'complete' ? '' : p.data_quality === 'missing' ? 'text-oak' : 'text-red-700'}>{QUALITY_LABEL[p.data_quality]}</span>}
         />

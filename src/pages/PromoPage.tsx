@@ -41,7 +41,7 @@ export function PromoPage() {
         right={<TextButton onClick={() => nav(`/catalog/promo/${p.id}/edit`)} aria-label="編輯活動">編輯</TextButton>}
       />
       <main className="mx-auto max-w-2xl px-6">
-        <PageTitle eyebrow="PROMOTION" title={p.title} meta={<><PromoStatusChip p={p} /><span>{periodText(p)}</span></>} />
+        <PageTitle title={p.title} meta={<><PromoStatusChip p={p} /><span>{periodText(p)}</span></>} />
         {p.body && <p className="mb-5 whitespace-pre-wrap break-words text-[16px] leading-relaxed text-ink/90" data-testid="promo-body">{p.body}</p>}
 
         {p.image_paths.length > 0 && (

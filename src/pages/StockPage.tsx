@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
 import { useUserId } from '../auth/AuthProvider'
-import { Icon } from '../components/ui'
+import { Icon, SettingsButton, STICKY_SEARCH_H, StickySearch, TabHeader } from '../components/ui'
 import { useNavigate } from 'react-router-dom'
 import { HeatCell, NewEolChip, StatusChip, WeekBars } from '../components/StockCharts'
 import { CATEGORY_LABEL, CATEGORY_ORDER, stockCategory, type StockCategory } from '../stock/categories'
@@ -76,39 +76,13 @@ export function StockPage() {
 
   return (
     <div className="min-h-dvh pb-28">
-      {/* 瀏海／狀態列區域：捲動時內容不從底下透出 */}
-      <div className="fixed inset-x-0 top-0 z-30 h-[env(safe-area-inset-top)] bg-canvas" aria-hidden />
-      <header className="mx-auto max-w-2xl px-6 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
-        <div className="flex items-center gap-3">
-          <h1 className="text-[22px] font-light tracking-tight text-ink">集雅社到貨</h1>
-          {data?.reportDate && <span className="text-[13px] text-sub" data-testid="stock-source">{shortDate(data.reportDate)} 庫存表</span>}
-          <button type="button" onClick={() => nav('/settings')} aria-label="設定" title="設定" className="glass ml-auto flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink">{Icon.settings}</button>
-        </div>
-      </header>
-
-      {/* 搜尋框：固定在頂端，捲動時也看得到 */}
+      <TabHeader
+        title="集雅社到貨"
+        meta={data?.reportDate ? <span data-testid="stock-source">{shortDate(data.reportDate)} 庫存表</span> : undefined}
+        right={<SettingsButton onClick={() => nav('/settings')} />}
+      />
       {state === 'ready' && data?.reportDate && (
-        <div className="sticky top-[env(safe-area-inset-top)] z-20 bg-canvas/90 backdrop-blur" data-testid="stock-search-bar">
-          <div className="mx-auto max-w-2xl px-6 py-2">
-            <div className="relative">
-              <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-accent">{Icon.search}</span>
-              <input
-                type="search"
-                enterKeyHint="search"
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                placeholder="輸入型號，例如 S2220"
-                aria-label="搜尋到貨型號"
-                autoCapitalize="characters"
-                autoCorrect="off"
-                className="h-12 w-full appearance-none rounded-2xl border border-accent/45 bg-white/[0.09] pl-12 pr-12 text-[17px] text-ink shadow-[0_0_14px_rgb(103_232_249/0.12)] outline-none transition-colors duration-300 placeholder:text-ink/55 focus:border-accent focus:bg-white/[0.13] focus:ring-2 focus:ring-accent/30 [&::-webkit-search-cancel-button]:hidden"
-              />
-              {q && (
-                <button type="button" onClick={() => setQ('')} aria-label="清除搜尋" className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[20px] leading-none text-sub active:text-ink">×</button>
-              )}
-            </div>
-          </div>
-        </div>
+        <StickySearch value={q} onChange={setQ} placeholder="輸入型號，例如 S2220" label="搜尋到貨型號" upper testId="stock-search-bar" />
       )}
 
       <main className="mx-auto max-w-2xl px-6 pt-2">
@@ -178,7 +152,7 @@ export function StockPage() {
                 </section>
 
                 {/* 週別表頭（下方每列格子對齊） */}
-                <div className="sticky top-[calc(env(safe-area-inset-top)+64px)] z-10 -mx-2 mt-3 bg-canvas/90 px-2 pb-2 pt-2 backdrop-blur" aria-hidden>
+                <div style={{ top: `calc(env(safe-area-inset-top) + ${STICKY_SEARCH_H}px)` }} className="sticky z-10 -mx-2 mt-3 bg-canvas/90 px-2 pb-2 pt-2 backdrop-blur" aria-hidden>
                   <span className="text-[12px] text-sub">型號（{list.length}）・各週預計到店</span>
                   <div className="mt-1 grid gap-1.5 px-3" style={{ gridTemplateColumns: `repeat(${weeks.length}, minmax(0,1fr))` }}>
                     {weeks.map((d) => <span key={d} className="text-center text-[12px] tabular-nums text-sub">{shortDate(d)}</span>)}

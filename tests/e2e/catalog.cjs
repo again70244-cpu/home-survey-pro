@@ -19,6 +19,11 @@ const seen = (p, t, n = 15000) => p.getByText(t).first().waitFor({ timeout: n })
   await p.getByRole('button', { name: 'LG 產品知識庫' }).click();
   await p.getByRole('heading', { name: 'LG 產品知識庫' }).waitFor();
   await p.getByText('10 筆').waitFor({ timeout: 15000 });
+  const summary = await p.getByLabel('同步狀態').innerText();
+  check(/10\s*款/.test(summary) && !summary.includes('有安裝尺寸'), '同步狀態平常收成一行（款數・最近同步）');
+  const sbox = await p.getByLabel('搜尋產品型號').boundingBox();
+  check(sbox.y < 140, '搜尋框在畫面上方（y=' + Math.round(sbox.y) + '）');
+  await p.getByLabel('同步狀態').getByRole('button', { name: /款/ }).click();
   const stat = await p.getByLabel('同步狀態').innerText();
   check(/10\s*產品/.test(stat) && /8\s*有安裝尺寸/.test(stat) && /2\s*缺少安裝/.test(stat) && /1\s*資料異常/.test(stat), '同步狀態：產品 10、有安裝尺寸 8、缺少 2、異常 1');
   check(stat.includes('成功') && stat.includes('2026/11/23'), '顯示最近同步時間與「成功」');

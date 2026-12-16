@@ -83,9 +83,9 @@ export function SettingsPage() {
 
   return (
     <div className="min-h-dvh pb-10">
-      <TopBar left={<IconButton label="返回" onClick={() => nav('/')}>{Icon.back}紀錄</IconButton>} />
+      <TopBar left={<IconButton label="返回" onClick={() => (window.history.length > 1 ? nav(-1) : nav('/'))}>{Icon.back}返回</IconButton>} />
       <main className="mx-auto max-w-2xl space-y-4 px-6">
-        <PageTitle eyebrow="SETTINGS" title="設定" />
+        <PageTitle title="設定" />
         <ErrorBox>{error}</ErrorBox>
         <InfoBox>{info}</InfoBox>
         {busy && <div className="border-l-2 border-ink bg-sand px-3.5 py-3 text-sm text-ink">{busy}</div>}

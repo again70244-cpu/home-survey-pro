@@ -51,7 +51,7 @@ export function SurveyDetailPage() {
 
   const { survey: s, conflict, sum, products } = data
 
-  const d = s.survey_date ? s.survey_date.slice(5).replace('-', '.') : ''
+  const d = s.survey_date ? `${Number(s.survey_date.slice(5, 7))}/${Number(s.survey_date.slice(8, 10))}` : ''
   return (
     <div className="min-h-dvh pb-28">
       <TopBar
@@ -60,10 +60,10 @@ export function SurveyDetailPage() {
       />
       <main className="mx-auto max-w-2xl px-6">
         <PageTitle
-          eyebrow={`SITE SURVEY${d ? ` ・ ${d}` : ''}`}
           title={s.customer_name || '（未填姓名）'}
           meta={
             <>
+              {d && <span>{d}</span>}
               <span>{s.product_model || '未填型號'}</span>
               {s.customer_phone && <a href={`tel:${s.customer_phone.replace(/[^\d+]/g, '')}`} className="text-accent underline-offset-4 active:underline" aria-label={`撥打 ${s.customer_phone}`}>📞 {s.customer_phone}</a>}
               {s.customer_address && <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.customer_address)}`} target="_blank" rel="noreferrer" className="min-w-0 truncate text-accent underline-offset-4 active:underline" aria-label={`地圖 ${s.customer_address}`}>📍 {s.customer_address}</a>}

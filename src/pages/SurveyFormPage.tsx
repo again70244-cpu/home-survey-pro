@@ -97,7 +97,7 @@ export function SurveyFormPage() {
         <main className="mx-auto max-w-2xl px-6">{error ? <ErrorBox>{error}</ErrorBox> : <p className="text-sub">讀取中…</p>}</main>
       ) : (
         <form id="survey-form" onSubmit={submit} className="mx-auto max-w-2xl px-6">
-          <PageTitle eyebrow={isNew ? 'NEW SURVEY' : 'EDIT SURVEY'} title={isNew ? '新增場勘' : '編輯場勘'} />
+          <PageTitle title={isNew ? '新增場勘' : '編輯場勘'} />
           <section className="glass-card space-y-5 p-5">
             <Field label="客戶姓名">
               <TextInput required value={form.customer_name} onChange={set('customer_name')} placeholder="例如：王小明" />

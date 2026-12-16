@@ -12,7 +12,7 @@ export function MultiSplitPage() {
     <div className="min-h-dvh pb-12">
       <TopBar left={<IconButton label="返回" onClick={() => nav(-1)}>{Icon.back}產品</IconButton>} />
       <main className="mx-auto max-w-2xl px-6">
-        <PageTitle eyebrow="MULTI-SPLIT" title="一對多冷氣搭配" />
+        <PageTitle title="一對多冷氣搭配" />
         {systems?.length === 0 && <p className="py-10 text-center text-sub">尚未下載一對多搭配資料</p>}
         {systems?.map((s) => (
           <section key={s.id} className="glass-card my-3 p-5" aria-label={`室外機 ${s.model_code}`}>

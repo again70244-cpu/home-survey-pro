@@ -84,16 +84,74 @@ export function TopBar({ title, left, right }: { title?: ReactNode; left?: React
   )
 }
 
-/** 頁面大標題 */
+/** 頁面標題（明細頁用）：中文標題＋說明，不放英文小字 */
 export function PageTitle({ eyebrow, title, meta }: { eyebrow?: ReactNode; title: ReactNode; meta?: ReactNode }) {
   return (
-    <div className="pb-6 pt-2">
-      {eyebrow && <div className="text-xs tracking-[0.2em] text-sub">{eyebrow}</div>}
-      <h1 className="mt-2 break-words text-[34px] font-light leading-tight tracking-tight text-ink">{title}</h1>
-      {meta && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-ink/75">{meta}</div>}
+    <div className="pb-5 pt-1">
+      {eyebrow && <div className="text-[13px] text-sub">{eyebrow}</div>}
+      <h1 className="mt-1 break-words text-[28px] font-light leading-tight tracking-tight text-ink">{title}</h1>
+      {meta && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink/75">{meta}</div>}
     </div>
   )
 }
+
+/**
+ * 底部分頁（場勘／產品／到貨）共用的頂端：一行標題＋說明＋右側按鈕
+ * 狀態列（瀏海）區域另外蓋一層底色，捲動時內容不會從底下透出
+ */
+export function TabHeader({ title, meta, right }: { title: ReactNode; meta?: ReactNode; right?: ReactNode }) {
+  return (
+    <>
+      <div className="fixed inset-x-0 top-0 z-30 h-[env(safe-area-inset-top)] bg-canvas" aria-hidden />
+      <header className="mx-auto max-w-2xl px-6 pt-[calc(env(safe-area-inset-top)+0.75rem)]">
+        <div className="flex min-h-10 items-center gap-3">
+          <h1 className="shrink-0 text-[22px] font-light tracking-tight text-ink">{title}</h1>
+          {meta && <div className="flex min-w-0 items-center gap-3 overflow-hidden whitespace-nowrap text-[13px] text-sub">{meta}</div>}
+          <div className="ml-auto flex shrink-0 items-center gap-2">{right}</div>
+        </div>
+      </header>
+    </>
+  )
+}
+
+/** 右上角設定（三個分頁位置一致） */
+export function SettingsButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-label="設定" title="設定" className="glass flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-ink">
+      {Icon.settings}
+    </button>
+  )
+}
+
+/** 固定在頂端的搜尋框：有底色與外框、捲動時仍看得到、輸入後可一鍵清除 */
+export function StickySearch({ value, onChange, placeholder, label, upper = false, testId }: { value: string; onChange: (v: string) => void; placeholder: string; label: string; upper?: boolean; testId?: string }) {
+  return (
+    <div className="sticky top-[env(safe-area-inset-top)] z-20 bg-canvas/90 backdrop-blur" data-testid={testId}>
+      <div className="mx-auto max-w-2xl px-6 py-2">
+        <div className="relative">
+          <span className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-accent">{Icon.search}</span>
+          <input
+            type="search"
+            enterKeyHint="search"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            placeholder={placeholder}
+            aria-label={label}
+            autoCapitalize={upper ? 'characters' : undefined}
+            autoCorrect="off"
+            className="h-12 w-full appearance-none rounded-2xl border border-accent/45 bg-white/[0.09] pl-12 pr-12 text-[17px] text-ink shadow-[0_0_14px_rgb(103_232_249/0.12)] outline-none transition-colors duration-300 placeholder:text-ink/55 focus:border-accent focus:bg-white/[0.13] focus:ring-2 focus:ring-accent/30 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {value && (
+            <button type="button" onClick={() => onChange('')} aria-label="清除搜尋" className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-[20px] leading-none text-sub active:text-ink">×</button>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** StickySearch 的高度（py-2 + h-12）：其下方要固定的元素以此為偏移 */
+export const STICKY_SEARCH_H = 64
 
 export function IconButton({ label, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (

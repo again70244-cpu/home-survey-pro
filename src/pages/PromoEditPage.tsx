@@ -106,7 +106,7 @@ export function PromoEditPage() {
     <div className="min-h-dvh pb-32">
       <TopBar left={<IconButton label="返回" onClick={() => nav(-1)}>{Icon.back}取消</IconButton>} />
       <main className="mx-auto max-w-2xl px-6">
-        <PageTitle eyebrow="PROMOTION" title={isNew ? '新增活動' : '編輯活動'} />
+        <PageTitle title={isNew ? '新增活動' : '編輯活動'} />
         <section className="glass-card space-y-5 p-5">
           <Field label="活動名稱">
             <TextInput value={title} onChange={(e) => setTitle(e.target.value)} maxLength={100} placeholder="例如：年終洗衣機加購優惠" />

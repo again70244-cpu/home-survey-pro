@@ -197,7 +197,7 @@ export function ReportPage() {
     <div className="min-h-dvh pb-36">
       <TopBar left={<IconButton label="返回" onClick={() => nav(-1)}>{Icon.back}返回</IconButton>} />
       <main className="mx-auto max-w-2xl space-y-4 px-6">
-        <PageTitle eyebrow="REPORT" title="場勘報告" />
+        <PageTitle title="場勘報告" />
         <div className="glass grid grid-cols-2 gap-1 rounded-full p-1" role="tablist" aria-label="報告版本">
           {(['installer', 'customer'] as const).map((v) => (
             <button

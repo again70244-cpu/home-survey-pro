@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
 import { useUserId } from '../auth/AuthProvider'
 import { formatDate, normalize } from '../lib/format'
-import { BottomBar, Button, Icon, PageTitle, TextButton, TextInput, TopBar } from '../components/ui'
+import { BottomBar, Button, Icon, SettingsButton, StickySearch, TabHeader } from '../components/ui'
 import { RowSync } from '../components/SyncBadge'
 import { SyncStatusBar } from '../components/SyncStatusBar'
 
@@ -41,26 +41,13 @@ export function HomePage() {
 
   return (
     <div className="min-h-dvh pb-28">
-      <TopBar
-        right={
-          <TextButton onClick={() => nav('/settings')} aria-label="設定">{Icon.settings}設定</TextButton>
-        }
+      <TabHeader
+        title="場勘紀錄"
+        meta={<><span>{surveys?.length ?? 0} 筆</span><SyncStatusBar compact /></>}
+        right={<SettingsButton onClick={() => nav('/settings')} />}
       />
+      <StickySearch value={q} onChange={setQ} placeholder="搜尋姓名、電話、地址、型號" label="搜尋場勘紀錄" />
       <main className="mx-auto max-w-2xl px-6">
-        <PageTitle
-          eyebrow="HOME APPLIANCE SITE SURVEY"
-          title="場勘紀錄"
-          meta={
-            <>
-              <span>{surveys?.length ?? 0} 筆紀錄</span>
-              <SyncStatusBar compact />
-            </>
-          }
-        />
-        <div className="relative">
-          <span className="pointer-events-none absolute left-4 top-1/2 z-10 -translate-y-1/2 text-sub">{Icon.search}</span>
-          <TextInput type="search" placeholder="搜尋姓名、電話、地址、型號" value={q} onChange={(e) => setQ(e.target.value)} className="glass !h-12 rounded-full !border !border-white/[0.12] !py-0 !pl-11 !pr-4" />
-        </div>
         <div className="mt-2"><SyncStatusBar alertsOnly /></div>
 
         {filtered === undefined ? (
