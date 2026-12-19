@@ -13,7 +13,7 @@ import vm from 'node:vm'
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
 import pg from 'pg'
 import { handle, validatePayload } from '../../supabase/functions/risk-sync/handler.ts'
-import { cancelledList, computeAll, computeModel, delayList, type RiskInput, type RiskModelData, type RiskSnapshot, type ShipFile } from '../../src/stock/riskCalc.ts'
+import { cancelledList, computeAll, computeModel, delayList, delayedOrders, type RiskInput, type RiskModelData, type RiskSnapshot, type ShipFile } from '../../src/stock/riskCalc.ts'
 import { parseShipFile, fileDate } from '../../src/stock/shipFile.ts'
 import { openBook, toCsv, writeXlsx } from '../../src/lib/xlsx.ts'
 import { delayRows } from '../../src/stock/riskExport.ts'
@@ -341,7 +341,7 @@ describe('風險計算：以 WT-SD250HB（集雅社）驗證', () => {
     // 缺貨：出貨狀況（12/17）比庫存表新 → 用出貨狀況（取消的單不算）
     expect(r.short).toBe(87)
     expect(r.shortSource).toContain('12/17')
-    expect(r.text).toContain('庫存表預估 12/19 那週分給集雅社 102 台，但上次預估 233 台只到 75 台（約 32%），實際可能只到約 33 台')
+    expect(r.text).toContain('庫存表預估 12/19 那週分給集雅社 102 台，但11/28 那期預估 233 台只到 75 台（約 32%），實際可能只到約 33 台')
     expect(r.text).toContain('海運中還有 210 台，兩期都顯示第 1 週到，可能卡住')
     expect(r.text).toContain('各通路分配合計 338 台，大於 210 台，會搶貨')
   })
@@ -511,5 +511,16 @@ d('risk 資料表：交期歷程與權限', () => {
     expect(() => validatePayload(p)).not.toThrow()
     for (const x of PII) expect(env.sent[1].opts.payload).not.toContain(x)
     expect(env.ctx.riskSyncRun_().results).toEqual([]) // 已匯入過的檔案不會重送
+  })
+})
+
+describe('交期歷程：只算往後延', () => {
+  it('LG 把日期改回較早的值不算一次延後；之後再往後才算', () => {
+    const o = { key: '1128769968-80', model: 'WT-SD250HB', channel: '集雅社', qty: 26, subStatus: 'Back Only', state: '已有訂單', orderDate: '2026-11-10', appointment: null,
+      promised: ['2026-12-08', '2026-12-15', '2026-12-08', '2026-12-15'], reports: ['2026-11-21', '2026-11-28', '2026-12-05', '2026-12-12'] }
+    const [d] = delayedOrders([o], [], 'WT-SD250HB', '集雅社', '2026-12-19')
+    expect(d.history.map((h) => h.date)).toEqual(['2026-12-08', '2026-12-15'])
+    expect(d.postponed).toBe(1)
+    expect(d.overdue).toBe(true)
   })
 })

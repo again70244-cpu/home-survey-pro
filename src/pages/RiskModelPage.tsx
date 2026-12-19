@@ -46,7 +46,7 @@ export function RiskModelPage() {
               <Stat label="LG 可用庫存" value={r.avail} testId="stat-avail" />
               <Stat label="海運中" value={r.sea} testId="stat-sea" hint={r.sea ? `${r.seaW.map((q, i) => (q ? `W${i + 1} ${q}` : '')).filter(Boolean).join('、')}${r.seaNoEta ? `、未定 ${r.seaNoEta}` : ''}` : undefined} />
               <Stat label="已下單未出貨（PO）" value={r.po} />
-              <Stat label="新下單預計可出貨日" value={md(r.nextShip) || null} unit="" hint={r.prevNextShip ? `上期 ${md(r.prevNextShip)}` : undefined} />
+              <Stat label="新下單預計可出貨日" value={md(r.nextShip) || null} unit="" hint={r.prevNextShip ? `${md(r.prevDate)} 那期 ${md(r.prevNextShip)}` : undefined} />
             </div>
 
             <h2 className="mt-7 text-[15px] text-sub">需求</h2>
@@ -84,7 +84,7 @@ export function RiskModelPage() {
                     </tbody>
                   </table>
                 </div>
-                <p className="mt-1.5 text-[12px] text-sub">{r.accuracy ? `實際可能到貨＝庫存表預估 × 上期達成率 ${Math.round(r.accuracy.rate * 100)}%` : '沒有上期達成率，暫不修正'}</p>
+                <p className="mt-1.5 text-[12px] text-sub">{r.accuracy ? `實際可能到貨＝庫存表預估 × ${md(r.prevDate)} 那期的達成率 ${Math.round(r.accuracy.rate * 100)}%` : '還沒有可比對的達成率，暫不修正'}</p>
               </>
             )}
 

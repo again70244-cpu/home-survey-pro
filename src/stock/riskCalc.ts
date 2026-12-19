@@ -71,6 +71,8 @@ export interface ModelRisk {
   weeks: { date: string; qty: number; adjusted: number | null }[]
   accuracy: { predicted: number; actual: number; rate: number; from: string; to: string } | null
   nextShip: string | null; prevNextShip: string | null
+  /** 比較基準那一期的日期 */
+  prevDate: string | null
   lights: Light[]
   reds: number; yellows: number
   delayed: DelayedOrder[]
@@ -128,8 +130,10 @@ export function delayedOrders(orders: RiskOrder[], ships: ShipFile[], model: str
     // 約定到貨日：出貨狀況比 LG 最新一期還新時，以出貨狀況為準
     const lgLatest = o.reports[o.reports.length - 1] ?? ''
     let appointment = o.appointment
+    // 只記「往後延」：比之前看過的日期都晚才算一次（LG 偶爾把日期改回較早的值，不當成新的一次）
     for (const s of seen) {
-      if (history[history.length - 1]?.date !== s.date) history.push({ date: s.date, at: s.at, source: s.source })
+      const last = history[history.length - 1]?.date
+      if (!last || t(s.date) > t(last)) history.push({ date: s.date, at: s.at, source: s.source })
       if (s.appointment !== undefined && s.at > lgLatest) appointment = s.appointment
     }
     let postponed = 0
@@ -155,6 +159,8 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   const { cur, prev, channel } = inp
   const c = idx ? idx.cur.get(model) : cur.models.find((x) => x.model === model)
   const p = prev ? (idx ? idx.prev.get(model) : prev.models.find((x) => x.model === model)) : undefined
+  /** 比較基準那一期（約兩週前）的名稱，例如「11/28 那期」 */
+  const pl = prev ? `${md(prev.reportDate)} 那期` : '上期'
   const isJys = channel === DEFAULT_CHANNEL
   const lights: Light[] = []
   const say: string[] = []
@@ -187,11 +193,11 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   // 1. 預估不準
   if (!isJys) lights.push({ key: 'forecast', level: 'na', title: LIGHT_TITLES.forecast, detail: '庫存表的預估分配量只有集雅社' })
   else if (!prev) lights.push({ key: 'forecast', level: 'na', title: LIGHT_TITLES.forecast, detail: '還沒有上一期庫存表可以比對' })
-  else if (!accuracy) lights.push({ key: 'forecast', level: 'na', title: LIGHT_TITLES.forecast, detail: `上期（${md(prev.reportDate)}）沒有預估 ${md(prev.reportDate)}～${md(cur.reportDate)} 之間到貨` })
+  else if (!accuracy) lights.push({ key: 'forecast', level: 'na', title: LIGHT_TITLES.forecast, detail: `${pl}沒有預估 ${md(prev.reportDate)}～${md(cur.reportDate)} 之間到貨` })
   else {
     const r = accuracy.rate
     const level: Level = r < 0.5 ? 'red' : r < 0.8 ? 'yellow' : 'green'
-    lights.push({ key: 'forecast', level, title: LIGHT_TITLES.forecast, detail: `上期預估 ${accuracy.predicted} 台，${md(accuracy.from)}～${md(accuracy.to)} 實際開發票 ${accuracy.actual} 台（達成 ${pct(r)}）` })
+    lights.push({ key: 'forecast', level, title: LIGHT_TITLES.forecast, detail: `${pl}預估 ${accuracy.predicted} 台，${md(accuracy.from)}～${md(accuracy.to)} 實際開發票 ${accuracy.actual} 台（達成 ${pct(r)}）` })
   }
 
   // 2. 貨卡住：兩期都在海運中、第 1 週都有量、減少不到 30%
@@ -199,11 +205,11 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   if (!inv || !p?.inv || (!(p.inv.sea > 0) && !(inv.sea > 0))) {
     lights.push({ key: 'stuck', level: 'na', title: LIGHT_TITLES.stuck, detail: !p?.inv ? '沒有上一期的海運資料' : '兩期都沒有海運中的貨' })
   } else if (pw1 > 0 && cw1 > 0 && (pw1 - cw1) / pw1 < 0.3) {
-    lights.push({ key: 'stuck', level: 'red', title: LIGHT_TITLES.stuck, detail: `第 1 週到港：上期 ${pw1} 台 → 本期 ${cw1} 台（只少 ${pct((pw1 - cw1) / pw1)}），兩期都說下週到` })
+    lights.push({ key: 'stuck', level: 'red', title: LIGHT_TITLES.stuck, detail: `第 1 週到港：${pl} ${pw1} 台 → 本期 ${cw1} 台（只少 ${pct((pw1 - cw1) / pw1)}），兩期都說下週到` })
   } else if (p.inv.sea > 0 && inv.sea > 0 && (p.inv.sea - inv.sea) / p.inv.sea < 0.3) {
-    lights.push({ key: 'stuck', level: 'yellow', title: LIGHT_TITLES.stuck, detail: `海運中：上期 ${p.inv.sea} 台 → 本期 ${inv.sea} 台，減少不多` })
+    lights.push({ key: 'stuck', level: 'yellow', title: LIGHT_TITLES.stuck, detail: `海運中：${pl} ${p.inv.sea} 台 → 本期 ${inv.sea} 台，減少不多` })
   } else {
-    lights.push({ key: 'stuck', level: 'green', title: LIGHT_TITLES.stuck, detail: `海運中：上期 ${p.inv.sea} 台 → 本期 ${inv.sea} 台` })
+    lights.push({ key: 'stuck', level: 'green', title: LIGHT_TITLES.stuck, detail: `海運中：${pl} ${p.inv.sea} 台 → 本期 ${inv.sea} 台` })
   }
 
   // 3. 搶貨：各通路分配合計 > 可用庫存 + 海運中
@@ -236,7 +242,7 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
 
   // 6. 新單變慢
   const nextShip = c?.m?.next_ship ?? null, prevNextShip = p?.m?.next_ship ?? null
-  if (!nextShip || !prevNextShip) lights.push({ key: 'slower', level: 'na', title: LIGHT_TITLES.slower, detail: nextShip ? '上期沒有新下單預計可出貨日' : '沒有新下單預計可出貨日' })
+  if (!nextShip || !prevNextShip) lights.push({ key: 'slower', level: 'na', title: LIGHT_TITLES.slower, detail: nextShip ? `${pl}沒有新下單預計可出貨日` : '沒有新下單預計可出貨日' })
   else {
     const diff = (t(nextShip) - t(prevNextShip)) / DAY
     const level: Level = diff >= 7 ? 'red' : diff > 0 ? 'yellow' : 'green'
@@ -249,19 +255,19 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   if (isJys && firstWeek >= 0) {
     const w = weeks[firstWeek]
     let s = `庫存表預估 ${md(w.date)} 那週分給集雅社 ${w.qty} 台`
-    if (accuracy && accuracy.rate < 0.8) s += `，但上次預估 ${accuracy.predicted} 台只到 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}），實際可能只到約 ${w.adjusted} 台`
-    else if (accuracy) s += `，上次預估 ${accuracy.predicted} 台到了 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}），預估大致可信`
+    if (accuracy && accuracy.rate < 0.8) s += `，但${pl}預估 ${accuracy.predicted} 台只到 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}），實際可能只到約 ${w.adjusted} 台`
+    else if (accuracy) s += `，${pl}預估 ${accuracy.predicted} 台到了 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}），預估大致可信`
     say.push(s + '。')
   } else if (isJys && accuracy && accuracy.rate < 0.8) {
-    say.push(`上次預估 ${accuracy.predicted} 台只到 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}）。`)
+    say.push(`${pl}預估 ${accuracy.predicted} 台只到 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}）。`)
   } else if (isJys && c?.m) say.push('庫存表目前沒有預估集雅社的到貨。')
   if (L.stuck.level === 'red') say.push(`海運中還有 ${sea} 台，兩期都顯示第 1 週到，可能卡住。`)
-  else if (L.stuck.level === 'yellow') say.push(`海運中還有 ${sea} 台，比上期減少不多，到港可能延後。`)
+  else if (L.stuck.level === 'yellow') say.push(`海運中還有 ${sea} 台，比${pl}減少不多，到港可能延後。`)
   if (L.grab.level === 'red') say.push(`各通路分配合計 ${allocTotal} 台，大於 ${supply} 台，會搶貨。`)
   if (short > 0) say.push(`${channel}目前缺貨 ${short} 台${pending > 0 ? `（另有 ${pending} 台已配貨待出貨）` : ''}。`)
   if (L.delay.level === 'red') say.push(`有 ${hard.length} 張單交期一直延（${hard[0].history.map((h) => md(h.date)).join(' → ')}）${hard[0].appointment ? '' : '，還沒有約定到貨日'}。`)
   if (isJys && jys && jys.gap > 0) say.push(`集雅社客訂缺口約 ${jys.gap} 台：逾期受訂 ${jys.overdue}＋本月受訂 ${jys.month}，扣掉備貨 ${jys.stock}、採購在途 ${jys.transit} 還不夠。`)
-  if (L.slower.level === 'red' || L.slower.level === 'yellow') say.push(`現在下新單要等到 ${md(nextShip)} 才能出貨（上期是 ${md(prevNextShip)}）。`)
+  if (L.slower.level === 'red' || L.slower.level === 'yellow') say.push(`現在下新單要等到 ${md(nextShip)} 才能出貨（${pl}是 ${md(prevNextShip)}）。`)
   if (!say.length) say.push('目前沒有明顯風險。')
 
   const reds = lights.filter((l) => l.level === 'red').length
@@ -270,7 +276,7 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
     model, status: c?.m?.status ?? null, channel,
     avail, sea, seaW: inv?.w ?? [], seaNoEta: inv ? inv.noeta : null, po: inv ? inv.po : null,
     short, pending, shortSource, deptShort: c?.m?.ordered ?? null, allocTotal, allocBy,
-    jys: isJys ? jys : null, weeks: isJys ? weeks : [], accuracy, nextShip, prevNextShip,
+    jys: isJys ? jys : null, weeks: isJys ? weeks : [], accuracy, nextShip, prevNextShip, prevDate: prev?.reportDate ?? null,
     lights, reds, yellows, delayed, text: say.join(''),
   }
 }

@@ -42,7 +42,7 @@ export async function refreshRisk(userId: string): Promise<void> {
       return setPhase('idle')
     }
     const { data: snaps, error: e1 } = await supabase.from('risk_snapshots')
-      .select('report_date, sheet_date, week_dates, models').order('report_date', { ascending: false }).order('created_at', { ascending: false }).limit(2)
+      .select('report_date, sheet_date, week_dates, models').order('report_date', { ascending: false }).order('created_at', { ascending: false }).limit(3)
     if (e1) throw e1
     const orders: RiskOrder[] = []
     for (let from = 0; ; from += 1000) {
@@ -56,7 +56,10 @@ export async function refreshRisk(userId: string): Promise<void> {
       })
       if (!data || data.length < 1000) break
     }
-    const [cur, prev] = (snaps ?? []).map(toSnap)
+    // 比較基準：約兩週前那一期（有三期時用第三新的；只有兩期時用上一期）
+    // 單週數字波動大，例如海運「下週到」要連續兩週都沒到才算卡住；與 11/28 → 12/12 的驗證口徑一致
+    const list = (snaps ?? []).map(toSnap)
+    const cur = list[0], prev = list[2] ?? list[1]
     await db.meta.put({ key: RISK_CACHE_KEY, value: { allowed: true, userId, cur: cur ?? null, prev: prev ?? null, orders, fetchedAt: new Date().toISOString() } satisfies Cache })
     setPhase('idle')
   } catch {

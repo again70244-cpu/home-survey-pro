@@ -134,7 +134,7 @@ const shipFile = (eta) => xlsx([{ name: '出貨資料', rows: [SHIP_HEAD, SHIP_E
   await hbRow.click()
   await p.getByRole('heading', { name: HB }).waitFor()
   const text = await p.getByTestId('risk-text').textContent()
-  check(text.includes('庫存表預估 12/19 那週分給集雅社 102 台，但上次預估 233 台只到 75 台（約 32%），實際可能只到約 33 台'), '白話說明：預估不準與修正後數字')
+  check(text.includes('庫存表預估 12/19 那週分給集雅社 102 台，但11/28 那期預估 233 台只到 75 台（約 32%），實際可能只到約 33 台'), '白話說明：預估不準與修正後數字')
   check(text.includes('海運中還有 210 台，兩期都顯示第 1 週到，可能卡住'), '白話說明：貨卡住')
   check(text.includes('各通路分配合計 338 台，大於 210 台，會搶貨'), '白話說明：搶貨')
   check((await p.getByTestId('stat-gap').textContent()).includes('72'), '客訂缺口 72 台')
