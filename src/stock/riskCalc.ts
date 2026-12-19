@@ -1,0 +1,310 @@
+/**
+ * 型號到貨風險判斷：計算（純函式，不連網、不存檔）
+ *
+ * 輸入：本期與上期的 LG 庫存表（型號層級數字）、未出貨訂單的交期歷程、（選填）本機上傳的集雅社出貨狀況
+ * 輸出：每個型號 × 所選通路的數字、6 個紅黃綠燈、修正後預估、白話說明
+ *
+ * 型號一律「完全相等」比對（WT-SD250HB 與 WT-SD250HW 是不同型號）
+ */
+
+// ---- 雲端資料（Apps Script 整理後的型號層級數字） ----------------------------
+export interface RiskMain {
+  status: string | null; stock: number | null; dept: number | null; next_ship: string | null
+  pending: number | null; ordered: number | null; ratio_m: number | null; ratio_n: number | null
+  weekly: number | null; resupply: number | null; alloc: number[]
+}
+export interface RiskInv { avail: number; cy: number; sea: number; w: number[]; noeta: number; po: number }
+export interface RiskPlan { oh: number | null; cy: number | null; sea: number | null; po: number | null; wh: number | null; w: number[] }
+export interface RiskJys { total: number; stock: number; display: number; transit: number; orders: number; deduct: number; overdue: number; months: [string, number][] }
+export interface RiskModelData {
+  model: string
+  m: RiskMain | null
+  inv: RiskInv | null
+  plan: RiskPlan | null
+  /** 分配量：各通路保留量 */
+  res: Record<string, number>
+  jys: RiskJys | null
+  /** 訂單狀況：各通路未出貨量（short＝已有訂單／缺貨，pending＝待出貨） */
+  ch: Record<string, { short: number; pending: number }>
+  /** 訂單狀況：各通路 × 發票日 已開發票數量 */
+  invd: Record<string, Record<string, number>>
+}
+export interface RiskSnapshot { reportDate: string; sheetDate: string | null; weekDates: string[]; models: RiskModelData[] }
+export interface RiskOrder {
+  key: string; model: string; channel: string; qty: number
+  subStatus: string | null; state: string | null; orderDate: string | null; appointment: string | null
+  /** 每期的預計到貨日（有變動才記），與 reports 對應 */
+  promised: string[]; reports: string[]
+}
+
+// ---- 本機上傳：集雅社出貨狀況 --------------------------------------------------
+export interface ShipRow {
+  store: string; model: string; shipNo: string; seq: string; status: string; back: string
+  qty: number; orderNo: string; invoiceDate: string | null; eta: string | null; appointment: string | null
+}
+export interface ShipFile { date: string; name: string; rows: ShipRow[]; closed: { model: string; qty: number; date: string | null }[] }
+export const isCancelled = (r: { orderNo: string }) => /^\s*(取消|延期過久)/.test(r.orderNo)
+
+// ---- 結果 --------------------------------------------------------------------
+export type Level = 'red' | 'yellow' | 'green' | 'na'
+export type LightKey = 'stuck' | 'forecast' | 'grab' | 'delay' | 'gap' | 'slower'
+export interface Light { key: LightKey; level: Level; title: string; detail: string }
+export const LIGHT_TITLES: Record<LightKey, string> = {
+  stuck: '貨卡住', forecast: '預估不準', grab: '搶貨', delay: '交期一直延', gap: '客訂缺口', slower: '新單變慢',
+}
+export interface DelayedOrder {
+  key: string; model: string; channel: string; qty: number; orderDate: string | null
+  history: { date: string; at: string; source: string }[]; appointment: string | null; postponed: number; overdue: boolean; state: string | null
+}
+export interface ModelRisk {
+  model: string
+  status: string | null
+  channel: string
+  // 供貨
+  avail: number | null; sea: number | null; seaW: number[]; seaNoEta: number | null; po: number | null
+  // 需求
+  short: number; pending: number; shortSource: string; deptShort: number | null
+  allocTotal: number; allocBy: [string, number][]
+  // 集雅社自身
+  jys: { stock: number; overdue: number; month: number; monthLabel: string | null; transit: number; gap: number } | null
+  // 預估
+  weeks: { date: string; qty: number; adjusted: number | null }[]
+  accuracy: { predicted: number; actual: number; rate: number; from: string; to: string } | null
+  nextShip: string | null; prevNextShip: string | null
+  lights: Light[]
+  reds: number; yellows: number
+  delayed: DelayedOrder[]
+  text: string
+}
+
+export const DEFAULT_CHANNEL = '集雅社'
+const DAY = 86400000
+const t = (iso: string) => Date.parse(iso + 'T00:00:00Z')
+export const md = (iso: string | null | undefined) => (iso ? `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}` : '')
+const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+const pct = (x: number) => `${Math.round(x * 100)}%`
+const CN_MONTH = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
+
+/** 集雅社「本月受訂」：欄名有「本月」優先，否則找與快照同月份的「十二月受訂量」，都沒有取第一個月份欄 */
+export function monthOrders(jys: RiskJys, reportDate: string): { label: string | null; qty: number } {
+  const m = Number(reportDate.slice(5, 7))
+  const hit = jys.months.find(([l]) => l.includes('本月')) ?? jys.months.find(([l]) => l.startsWith(CN_MONTH[m - 1] + '月')) ?? jys.months[0]
+  return hit ? { label: hit[0], qty: hit[1] } : { label: null, qty: 0 }
+}
+
+/** 所有出現過的通路（訂單、分配量），集雅社排第一 */
+export function listChannels(snap: RiskSnapshot | null): string[] {
+  const s = new Set<string>([DEFAULT_CHANNEL])
+  for (const m of snap?.models ?? []) for (const k of [...Object.keys(m.ch), ...Object.keys(m.invd)]) s.add(k)
+  return [...s]
+}
+
+/** 出貨狀況檔：缺貨＝還沒開發票、沒有被取消的單（負數一併加總抵銷） */
+export function shipShort(file: ShipFile, model: string) {
+  let short = 0
+  for (const r of file.rows) if (r.model === model && !r.invoiceDate && !isCancelled(r)) short += r.qty
+  return short
+}
+
+/**
+ * 交期歷程：雲端每期的預計到貨日 + 本機出貨狀況的預計到貨日（同一張單：LG 訂單編號-項次 ＝ 出貨單號-順序）
+ * 往後延一次算一次；約定到貨日空白且已經超過最早的預計日 → 也算延誤
+ */
+export function delayedOrders(orders: RiskOrder[], ships: ShipFile[], model: string, channel: string, today: string): DelayedOrder[] {
+  const out: DelayedOrder[] = []
+  const useShips = channel === DEFAULT_CHANNEL
+  for (const o of orders) {
+    if (o.model !== model || o.channel !== channel) continue
+    // 所有觀察（LG 各期 + 出貨狀況各檔）依日期排序，連續相同的預計日只留第一次
+    const seen = o.promised.map((d, i) => ({ date: d, at: o.reports[i] ?? '', source: 'LG 庫存表', appointment: undefined as string | null | undefined }))
+    if (useShips) {
+      for (const f of ships) {
+        const r = f.rows.find((x) => `${x.shipNo}-${x.seq}` === o.key && x.model === model)
+        if (r?.eta) seen.push({ date: r.eta, at: f.date, source: '出貨狀況', appointment: r.appointment })
+      }
+    }
+    seen.sort((a, b) => a.at.localeCompare(b.at))
+    const history: DelayedOrder['history'] = []
+    // 約定到貨日：出貨狀況比 LG 最新一期還新時，以出貨狀況為準
+    const lgLatest = o.reports[o.reports.length - 1] ?? ''
+    let appointment = o.appointment
+    for (const s of seen) {
+      if (history[history.length - 1]?.date !== s.date) history.push({ date: s.date, at: s.at, source: s.source })
+      if (s.appointment !== undefined && s.at > lgLatest) appointment = s.appointment
+    }
+    let postponed = 0
+    for (let i = 1; i < history.length; i++) if (t(history[i].date) > t(history[i - 1].date)) postponed++
+    const first = history[0]?.date
+    const overdue = !appointment && !!first && t(first) < t(today)
+    out.push({ key: o.key, model, channel, qty: o.qty, orderDate: o.orderDate, history, appointment, postponed, overdue, state: o.state })
+  }
+  return out.sort((a, b) => b.postponed - a.postponed || Number(b.overdue) - Number(a.overdue) || b.qty - a.qty)
+}
+
+export interface RiskInput {
+  cur: RiskSnapshot
+  prev: RiskSnapshot | null
+  orders: RiskOrder[]
+  ships: ShipFile[]
+  channel: string
+  /** yyyy-mm-dd（台灣日期） */
+  today: string
+}
+
+export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<string, RiskModelData>; prev: Map<string, RiskModelData> }): ModelRisk {
+  const { cur, prev, channel } = inp
+  const c = idx ? idx.cur.get(model) : cur.models.find((x) => x.model === model)
+  const p = prev ? (idx ? idx.prev.get(model) : prev.models.find((x) => x.model === model)) : undefined
+  const isJys = channel === DEFAULT_CHANNEL
+  const lights: Light[] = []
+  const say: string[] = []
+
+  // ---- 供貨 ----
+  const inv = c?.inv ?? null
+  const avail = inv ? inv.avail : null
+  const sea = inv ? inv.sea : null
+
+  // ---- 需求 ----
+  let short = c?.ch[channel]?.short ?? 0
+  const pending = c?.ch[channel]?.pending ?? 0
+  let shortSource = `${md(cur.reportDate)} LG 訂單狀況`
+  const latestShip = isJys ? [...inp.ships].filter((f) => f.date > cur.reportDate).sort((a, b) => b.date.localeCompare(a.date))[0] : undefined
+  if (latestShip) { short = shipShort(latestShip, model); shortSource = `${md(latestShip.date)} 集雅社出貨狀況` }
+  const allocBy = Object.entries(c?.res ?? {}).sort((a, b) => b[1] - a[1])
+  const allocTotal = sum(allocBy.map((x) => x[1]))
+
+  // ---- 預估 ----
+  const alloc = c?.m?.alloc ?? []
+  let accuracy: ModelRisk['accuracy'] = null
+  if (isJys && prev && p?.m) {
+    const from = prev.reportDate, to = cur.reportDate
+    const predicted = sum(prev.weekDates.map((d, i) => (t(d) >= t(from) && t(d) < t(to) ? p.m!.alloc[i] ?? 0 : 0)))
+    const actual = sum(Object.entries(c?.invd[channel] ?? {}).filter(([d]) => t(d) >= t(from) && t(d) < t(to)).map(([, q]) => q))
+    if (predicted > 0) accuracy = { predicted, actual, rate: actual / predicted, from, to }
+  }
+  const weeks = cur.weekDates.map((d, i) => ({ date: d, qty: isJys ? alloc[i] ?? 0 : 0, adjusted: isJys && accuracy ? Math.round((alloc[i] ?? 0) * accuracy.rate) : null }))
+
+  // 1. 預估不準
+  if (!isJys) lights.push({ key: 'forecast', level: 'na', title: LIGHT_TITLES.forecast, detail: '庫存表的預估分配量只有集雅社' })
+  else if (!prev) lights.push({ key: 'forecast', level: 'na', title: LIGHT_TITLES.forecast, detail: '還沒有上一期庫存表可以比對' })
+  else if (!accuracy) lights.push({ key: 'forecast', level: 'na', title: LIGHT_TITLES.forecast, detail: `上期（${md(prev.reportDate)}）沒有預估 ${md(prev.reportDate)}～${md(cur.reportDate)} 之間到貨` })
+  else {
+    const r = accuracy.rate
+    const level: Level = r < 0.5 ? 'red' : r < 0.8 ? 'yellow' : 'green'
+    lights.push({ key: 'forecast', level, title: LIGHT_TITLES.forecast, detail: `上期預估 ${accuracy.predicted} 台，${md(accuracy.from)}～${md(accuracy.to)} 實際開發票 ${accuracy.actual} 台（達成 ${pct(r)}）` })
+  }
+
+  // 2. 貨卡住：兩期都在海運中、第 1 週都有量、減少不到 30%
+  const pw1 = p?.inv?.w[0] ?? 0, cw1 = inv?.w[0] ?? 0
+  if (!inv || !p?.inv || (!(p.inv.sea > 0) && !(inv.sea > 0))) {
+    lights.push({ key: 'stuck', level: 'na', title: LIGHT_TITLES.stuck, detail: !p?.inv ? '沒有上一期的海運資料' : '兩期都沒有海運中的貨' })
+  } else if (pw1 > 0 && cw1 > 0 && (pw1 - cw1) / pw1 < 0.3) {
+    lights.push({ key: 'stuck', level: 'red', title: LIGHT_TITLES.stuck, detail: `第 1 週到港：上期 ${pw1} 台 → 本期 ${cw1} 台（只少 ${pct((pw1 - cw1) / pw1)}），兩期都說下週到` })
+  } else if (p.inv.sea > 0 && inv.sea > 0 && (p.inv.sea - inv.sea) / p.inv.sea < 0.3) {
+    lights.push({ key: 'stuck', level: 'yellow', title: LIGHT_TITLES.stuck, detail: `海運中：上期 ${p.inv.sea} 台 → 本期 ${inv.sea} 台，減少不多` })
+  } else {
+    lights.push({ key: 'stuck', level: 'green', title: LIGHT_TITLES.stuck, detail: `海運中：上期 ${p.inv.sea} 台 → 本期 ${inv.sea} 台` })
+  }
+
+  // 3. 搶貨：各通路分配合計 > 可用庫存 + 海運中
+  const supply = (avail ?? 0) + (sea ?? 0)
+  if (!allocTotal) lights.push({ key: 'grab', level: 'na', title: LIGHT_TITLES.grab, detail: '沒有通路分配量' })
+  else if (allocTotal > supply) lights.push({ key: 'grab', level: 'red', title: LIGHT_TITLES.grab, detail: `各通路分配合計 ${allocTotal} 台 > 可用庫存＋海運中 ${supply} 台` })
+  else if (allocTotal > (avail ?? 0)) lights.push({ key: 'grab', level: 'yellow', title: LIGHT_TITLES.grab, detail: `分配合計 ${allocTotal} 台，要等海運中的貨才夠（可用庫存 ${avail ?? 0} 台）` })
+  else lights.push({ key: 'grab', level: 'green', title: LIGHT_TITLES.grab, detail: `分配合計 ${allocTotal} 台，可用庫存 ${avail ?? 0} 台足夠` })
+
+  // 4. 交期一直延
+  const delayed = delayedOrders(inp.orders, inp.ships, model, channel, inp.today)
+  const worst = delayed[0]
+  const hard = delayed.filter((o) => o.postponed >= 2 || o.overdue)
+  if (!delayed.length) lights.push({ key: 'delay', level: 'na', title: LIGHT_TITLES.delay, detail: '沒有未出貨的訂單' })
+  else if (hard.length) {
+    const o = hard[0]
+    lights.push({ key: 'delay', level: 'red', title: LIGHT_TITLES.delay, detail: `${hard.length} 張單：預計到貨 ${o.history.map((h) => md(h.date)).join(' → ')}${o.appointment ? '' : '，約定到貨日空白'}${o.overdue ? '、已超過原預計日' : ''}` })
+  } else if (worst.postponed === 1) lights.push({ key: 'delay', level: 'yellow', title: LIGHT_TITLES.delay, detail: `${delayed.filter((o) => o.postponed === 1).length} 張單延後過 1 次` })
+  else lights.push({ key: 'delay', level: 'green', title: LIGHT_TITLES.delay, detail: `${delayed.length} 張未出貨訂單，交期沒有延後` })
+
+  // 5. 客訂缺口（集雅社自身）
+  let jys: ModelRisk['jys'] = null
+  if (c?.jys) {
+    const mo = monthOrders(c.jys, cur.reportDate)
+    const gap = c.jys.overdue + mo.qty - (c.jys.stock + c.jys.transit)
+    jys = { stock: c.jys.stock, overdue: c.jys.overdue, month: mo.qty, monthLabel: mo.label, transit: c.jys.transit, gap }
+  }
+  if (!isJys || !jys) lights.push({ key: 'gap', level: 'na', title: LIGHT_TITLES.gap, detail: isJys ? '集雅社庫存沒有這個型號' : '只計算集雅社' })
+  else lights.push({ key: 'gap', level: jys.gap > 0 ? 'red' : 'green', title: LIGHT_TITLES.gap, detail: `（逾期受訂 ${jys.overdue}＋本月受訂 ${jys.month}）−（備貨 ${jys.stock}＋採購在途 ${jys.transit}）＝ ${jys.gap}` })
+
+  // 6. 新單變慢
+  const nextShip = c?.m?.next_ship ?? null, prevNextShip = p?.m?.next_ship ?? null
+  if (!nextShip || !prevNextShip) lights.push({ key: 'slower', level: 'na', title: LIGHT_TITLES.slower, detail: nextShip ? '上期沒有新下單預計可出貨日' : '沒有新下單預計可出貨日' })
+  else {
+    const diff = (t(nextShip) - t(prevNextShip)) / DAY
+    const level: Level = diff >= 7 ? 'red' : diff > 0 ? 'yellow' : 'green'
+    lights.push({ key: 'slower', level, title: LIGHT_TITLES.slower, detail: `新下單預計可出貨日：${md(prevNextShip)} → ${md(nextShip)}${diff > 0 ? `（晚 ${diff} 天）` : ''}` })
+  }
+
+  // ---- 白話說明 ----
+  const L = Object.fromEntries(lights.map((l) => [l.key, l])) as Record<LightKey, Light>
+  const firstWeek = weeks.findIndex((w) => w.qty > 0)
+  if (isJys && firstWeek >= 0) {
+    const w = weeks[firstWeek]
+    let s = `庫存表預估 ${md(w.date)} 那週分給集雅社 ${w.qty} 台`
+    if (accuracy && accuracy.rate < 0.8) s += `，但上次預估 ${accuracy.predicted} 台只到 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}），實際可能只到約 ${w.adjusted} 台`
+    else if (accuracy) s += `，上次預估 ${accuracy.predicted} 台到了 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}），預估大致可信`
+    say.push(s + '。')
+  } else if (isJys && accuracy && accuracy.rate < 0.8) {
+    say.push(`上次預估 ${accuracy.predicted} 台只到 ${accuracy.actual} 台（約 ${pct(accuracy.rate)}）。`)
+  } else if (isJys && c?.m) say.push('庫存表目前沒有預估集雅社的到貨。')
+  if (L.stuck.level === 'red') say.push(`海運中還有 ${sea} 台，兩期都顯示第 1 週到，可能卡住。`)
+  else if (L.stuck.level === 'yellow') say.push(`海運中還有 ${sea} 台，比上期減少不多，到港可能延後。`)
+  if (L.grab.level === 'red') say.push(`各通路分配合計 ${allocTotal} 台，大於 ${supply} 台，會搶貨。`)
+  if (short > 0) say.push(`${channel}目前缺貨 ${short} 台${pending > 0 ? `（另有 ${pending} 台已配貨待出貨）` : ''}。`)
+  if (L.delay.level === 'red') say.push(`有 ${hard.length} 張單交期一直延（${hard[0].history.map((h) => md(h.date)).join(' → ')}）${hard[0].appointment ? '' : '，還沒有約定到貨日'}。`)
+  if (isJys && jys && jys.gap > 0) say.push(`集雅社客訂缺口約 ${jys.gap} 台：逾期受訂 ${jys.overdue}＋本月受訂 ${jys.month}，扣掉備貨 ${jys.stock}、採購在途 ${jys.transit} 還不夠。`)
+  if (L.slower.level === 'red' || L.slower.level === 'yellow') say.push(`現在下新單要等到 ${md(nextShip)} 才能出貨（上期是 ${md(prevNextShip)}）。`)
+  if (!say.length) say.push('目前沒有明顯風險。')
+
+  const reds = lights.filter((l) => l.level === 'red').length
+  const yellows = lights.filter((l) => l.level === 'yellow').length
+  return {
+    model, status: c?.m?.status ?? null, channel,
+    avail, sea, seaW: inv?.w ?? [], seaNoEta: inv ? inv.noeta : null, po: inv ? inv.po : null,
+    short, pending, shortSource, deptShort: c?.m?.ordered ?? null, allocTotal, allocBy,
+    jys: isJys ? jys : null, weeks: isJys ? weeks : [], accuracy, nextShip, prevNextShip,
+    lights, reds, yellows, delayed, text: say.join(''),
+  }
+}
+
+/** 全部型號：只列出有缺貨或有警示的，依風險排序（紅燈多 → 黃燈多 → 缺貨多） */
+export function computeAll(inp: RiskInput): ModelRisk[] {
+  const idx = { cur: new Map(inp.cur.models.map((m) => [m.model, m])), prev: new Map((inp.prev?.models ?? []).map((m) => [m.model, m])) }
+  const out: ModelRisk[] = []
+  for (const m of inp.cur.models) {
+    const r = computeModel(m.model, inp, idx)
+    if (r.short > 0 || r.reds > 0 || r.yellows > 0) out.push(r)
+  }
+  return out.sort((a, b) => b.reds - a.reds || b.yellows - a.yellows || b.short - a.short || a.model.localeCompare(b.model))
+}
+
+/** 交期延後清單（延後 1 次以上或逾期未約定）：全部型號 */
+export function delayList(inp: RiskInput): DelayedOrder[] {
+  const models = [...new Set(inp.orders.filter((o) => o.channel === inp.channel).map((o) => o.model))]
+  return models.flatMap((m) => delayedOrders(inp.orders, inp.ships, m, inp.channel, inp.today)).filter((o) => o.postponed > 0 || o.overdue)
+    .sort((a, b) => b.postponed - a.postponed || Number(b.overdue) - Number(a.overdue) || a.model.localeCompare(b.model))
+}
+
+/** 已取消清單（出貨狀況訂單編號開頭「取消」「延期過久」）：同一張單只列最新一份檔案 */
+export function cancelledList(ships: ShipFile[]): (ShipRow & { file: string })[] {
+  const seen = new Set<string>()
+  const out: (ShipRow & { file: string })[] = []
+  for (const f of [...ships].sort((a, b) => b.date.localeCompare(a.date))) {
+    for (const r of f.rows) {
+      if (!isCancelled(r)) continue
+      const k = `${r.shipNo}-${r.seq}`
+      if (seen.has(k)) continue
+      seen.add(k)
+      out.push({ ...r, file: f.date })
+    }
+  }
+  return out
+}

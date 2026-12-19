@@ -1,4 +1,5 @@
 import { clearStockCache } from '../stock/stock'
+import { clearRiskCache } from '../stock/risk'
 import { clearPromoCache } from '../promo/promo'
 import { clearMediaCache } from '../catalog/productMedia'
 import { playClick, setSoundEnabled, useSoundEnabled } from '../lib/sound'
@@ -74,6 +75,7 @@ export function SettingsPage() {
     const pending = await db.outbox.where('userId').equals(userId).count()
     if (pending > 0 && !confirm(`還有 ${pending} 筆資料尚未同步到雲端。\n登出後資料仍保留在這台裝置，重新登入會繼續同步。\n\n確定要登出嗎？`)) return
     await clearStockCache() // 到貨資料不留在裝置上
+    await clearRiskCache() // 到貨風險資料、手動上傳的出貨狀況也一併清除
     await clearPromoCache()
     await clearMediaCache()
     await supabase!.auth.signOut({ scope: 'local' })

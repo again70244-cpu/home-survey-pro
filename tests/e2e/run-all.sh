@@ -4,7 +4,9 @@
 set -u
 WORK="${1:?請指定工作資料夾}"
 cd "$(dirname "$0")/../.."
-SUITES="productimages promo sound stock field washer fridge overrides reportvariants images catalog products areas photos report sync offline backup upgrade"
+# 中文檔名（下載、選檔）需要 UTF-8 語系
+export LANG="${LANG:-C.UTF-8}" LC_ALL="${LC_ALL:-C.UTF-8}"
+SUITES="productimages promo sound stock risk field washer fridge overrides reportvariants images catalog products areas photos report sync offline backup upgrade"
 
 node tests/e2e/cleanup.cjs || exit 1
 trap 'node tests/e2e/cleanup.cjs' EXIT

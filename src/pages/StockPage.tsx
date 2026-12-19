@@ -79,7 +79,16 @@ export function StockPage() {
       <TabHeader
         title="集雅社到貨"
         meta={data?.reportDate ? <span data-testid="stock-source">{shortDate(data.reportDate)} 庫存表</span> : undefined}
-        right={<SettingsButton onClick={() => nav('/settings')} />}
+        right={
+          <>
+            {state === 'ready' && (
+              <button type="button" onClick={() => nav('/stock/risk')} className="glass flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[14px] text-ink" data-testid="open-risk">
+                <span className="h-2 w-2 rounded-full bg-[#f87171]" aria-hidden />風險判斷
+              </button>
+            )}
+            <SettingsButton onClick={() => nav('/settings')} />
+          </>
+        }
       />
       {state === 'ready' && data?.reportDate && (
         <StickySearch value={q} onChange={setQ} placeholder="輸入型號，例如 S2220" label="搜尋到貨型號" upper testId="stock-search-bar" />

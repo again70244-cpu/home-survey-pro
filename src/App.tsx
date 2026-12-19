@@ -3,6 +3,8 @@ import { AuthProvider, useAuth } from './auth/AuthProvider'
 import { isSupabaseConfigured } from './lib/supabase'
 import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SetupNeededPage } from './pages/AuthPages'
 import { StockPage } from './pages/StockPage'
+import { RiskPage } from './pages/RiskPage'
+import { RiskModelPage } from './pages/RiskModelPage'
 import { PromoPage } from './pages/PromoPage'
 import { PromoEditPage } from './pages/PromoEditPage'
 import { ProductImagesPage } from './pages/ProductImagesPage'
@@ -68,6 +70,8 @@ function AppRoutes() {
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/catalog" element={<CatalogPage />} />
       <Route path="/stock" element={<StockPage />} />
+      <Route path="/stock/risk" element={<RiskPage />} />
+      <Route path="/stock/risk/:model" element={<RiskModelPage />} />
       <Route path="/catalog/multi-split" element={<MultiSplitPage />} />
       <Route path="/catalog/promo/new" element={<PromoEditPage />} />
       <Route path="/catalog/promo/:pid" element={<PromoPage />} />
