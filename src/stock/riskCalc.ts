@@ -48,7 +48,13 @@ export const isCancelled = (r: { orderNo: string }) => /^\s*(取消|延期過久
 // ---- 結果 --------------------------------------------------------------------
 export type Level = 'red' | 'yellow' | 'green' | 'na'
 export type LightKey = 'stuck' | 'forecast' | 'grab' | 'delay' | 'gap' | 'slower'
-export interface Light { key: LightKey; level: Level; title: string; detail: string }
+export interface Light {
+  key: LightKey; level: Level; title: string; detail: string
+  /** 卡片上的關鍵數字（例如「32%」「288→210」），有警示時才有 */
+  figure?: string
+  /** 一句話白話說明（卡片用） */
+  note?: string
+}
 export const LIGHT_TITLES: Record<LightKey, string> = {
   stuck: '貨卡住', forecast: '預估不準', grab: '搶貨', delay: '交期一直延', gap: '客訂缺口', slower: '新單變慢',
 }
@@ -73,6 +79,12 @@ export interface ModelRisk {
   nextShip: string | null; prevNextShip: string | null
   /** 比較基準那一期的日期 */
   prevDate: string | null
+  /** LG 可用庫存＋海運中 */
+  supply: number
+  /** 比較期的第 1 週海運量 */
+  prevW1: number | null
+  /** 一句話結論 */
+  headline: string
   lights: Light[]
   reds: number; yellows: number
   delayed: DelayedOrder[]
@@ -197,7 +209,8 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   else {
     const r = accuracy.rate
     const level: Level = r < 0.5 ? 'red' : r < 0.8 ? 'yellow' : 'green'
-    lights.push({ key: 'forecast', level, title: LIGHT_TITLES.forecast, detail: `${pl}預估 ${accuracy.predicted} 台，${md(accuracy.from)}～${md(accuracy.to)} 實際開發票 ${accuracy.actual} 台（達成 ${pct(r)}）` })
+    lights.push({ key: 'forecast', level, title: LIGHT_TITLES.forecast, detail: `${pl}預估 ${accuracy.predicted} 台，${md(accuracy.from)}～${md(accuracy.to)} 實際開發票 ${accuracy.actual} 台（達成 ${pct(r)}）`,
+      figure: `只到 ${pct(r)}`, note: `說會到 ${accuracy.predicted} 台，實際到 ${accuracy.actual} 台` })
   }
 
   // 2. 貨卡住：兩期都在海運中、第 1 週都有量、減少不到 30%
@@ -205,9 +218,11 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   if (!inv || !p?.inv || (!(p.inv.sea > 0) && !(inv.sea > 0))) {
     lights.push({ key: 'stuck', level: 'na', title: LIGHT_TITLES.stuck, detail: !p?.inv ? '沒有上一期的海運資料' : '兩期都沒有海運中的貨' })
   } else if (pw1 > 0 && cw1 > 0 && (pw1 - cw1) / pw1 < 0.3) {
-    lights.push({ key: 'stuck', level: 'red', title: LIGHT_TITLES.stuck, detail: `第 1 週到港：${pl} ${pw1} 台 → 本期 ${cw1} 台（只少 ${pct((pw1 - cw1) / pw1)}），兩期都說下週到` })
+    lights.push({ key: 'stuck', level: 'red', title: LIGHT_TITLES.stuck, detail: `第 1 週到港：${pl} ${pw1} 台 → 本期 ${cw1} 台（只少 ${pct((pw1 - cw1) / pw1)}），兩期都說下週到`,
+      figure: `${pw1}→${cw1}`, note: `兩週前就說下週到，現在還在海上` })
   } else if (p.inv.sea > 0 && inv.sea > 0 && (p.inv.sea - inv.sea) / p.inv.sea < 0.3) {
-    lights.push({ key: 'stuck', level: 'yellow', title: LIGHT_TITLES.stuck, detail: `海運中：${pl} ${p.inv.sea} 台 → 本期 ${inv.sea} 台，減少不多` })
+    lights.push({ key: 'stuck', level: 'yellow', title: LIGHT_TITLES.stuck, detail: `海運中：${pl} ${p.inv.sea} 台 → 本期 ${inv.sea} 台，減少不多`,
+      figure: `${p.inv.sea}→${inv.sea}`, note: '海運中的貨減少不多，到港可能延後' })
   } else {
     lights.push({ key: 'stuck', level: 'green', title: LIGHT_TITLES.stuck, detail: `海運中：${pl} ${p.inv.sea} 台 → 本期 ${inv.sea} 台` })
   }
@@ -215,8 +230,8 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   // 3. 搶貨：各通路分配合計 > 可用庫存 + 海運中
   const supply = (avail ?? 0) + (sea ?? 0)
   if (!allocTotal) lights.push({ key: 'grab', level: 'na', title: LIGHT_TITLES.grab, detail: '沒有通路分配量' })
-  else if (allocTotal > supply) lights.push({ key: 'grab', level: 'red', title: LIGHT_TITLES.grab, detail: `各通路分配合計 ${allocTotal} 台 > 可用庫存＋海運中 ${supply} 台` })
-  else if (allocTotal > (avail ?? 0)) lights.push({ key: 'grab', level: 'yellow', title: LIGHT_TITLES.grab, detail: `分配合計 ${allocTotal} 台，要等海運中的貨才夠（可用庫存 ${avail ?? 0} 台）` })
+  else if (allocTotal > supply) lights.push({ key: 'grab', level: 'red', title: LIGHT_TITLES.grab, detail: `各通路分配合計 ${allocTotal} 台 > 可用庫存＋海運中 ${supply} 台`, figure: `${allocTotal}>${supply}`, note: `各通路要 ${allocTotal} 台，LG 只有 ${supply} 台` })
+  else if (allocTotal > (avail ?? 0)) lights.push({ key: 'grab', level: 'yellow', title: LIGHT_TITLES.grab, detail: `分配合計 ${allocTotal} 台，要等海運中的貨才夠（可用庫存 ${avail ?? 0} 台）`, figure: `${allocTotal}>${avail ?? 0}`, note: '要等海運到港才夠分' })
   else lights.push({ key: 'grab', level: 'green', title: LIGHT_TITLES.grab, detail: `分配合計 ${allocTotal} 台，可用庫存 ${avail ?? 0} 台足夠` })
 
   // 4. 交期一直延
@@ -226,8 +241,9 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   if (!delayed.length) lights.push({ key: 'delay', level: 'na', title: LIGHT_TITLES.delay, detail: '沒有未出貨的訂單' })
   else if (hard.length) {
     const o = hard[0]
-    lights.push({ key: 'delay', level: 'red', title: LIGHT_TITLES.delay, detail: `${hard.length} 張單：預計到貨 ${o.history.map((h) => md(h.date)).join(' → ')}${o.appointment ? '' : '，約定到貨日空白'}${o.overdue ? '、已超過原預計日' : ''}` })
-  } else if (worst.postponed === 1) lights.push({ key: 'delay', level: 'yellow', title: LIGHT_TITLES.delay, detail: `${delayed.filter((o) => o.postponed === 1).length} 張單延後過 1 次` })
+    lights.push({ key: 'delay', level: 'red', title: LIGHT_TITLES.delay, detail: `${hard.length} 張單：預計到貨 ${o.history.map((h) => md(h.date)).join(' → ')}${o.appointment ? '' : '，約定到貨日空白'}${o.overdue ? '、已超過原預計日' : ''}`,
+      figure: o.postponed ? `延 ${o.postponed} 次` : `${hard.length} 張`, note: `${hard.length} 張單 ${sum(hard.map((x) => x.qty))} 台${o.appointment ? '' : '，沒有約定到貨日'}` })
+  } else if (worst.postponed === 1) lights.push({ key: 'delay', level: 'yellow', title: LIGHT_TITLES.delay, detail: `${delayed.filter((o) => o.postponed === 1).length} 張單延後過 1 次`, figure: '延 1 次', note: `${delayed.filter((o) => o.postponed === 1).length} 張單延後過一次` })
   else lights.push({ key: 'delay', level: 'green', title: LIGHT_TITLES.delay, detail: `${delayed.length} 張未出貨訂單，交期沒有延後` })
 
   // 5. 客訂缺口（集雅社自身）
@@ -238,7 +254,8 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
     jys = { stock: c.jys.stock, overdue: c.jys.overdue, month: mo.qty, monthLabel: mo.label, transit: c.jys.transit, gap }
   }
   if (!isJys || !jys) lights.push({ key: 'gap', level: 'na', title: LIGHT_TITLES.gap, detail: isJys ? '集雅社庫存沒有這個型號' : '只計算集雅社' })
-  else lights.push({ key: 'gap', level: jys.gap > 0 ? 'red' : 'green', title: LIGHT_TITLES.gap, detail: `（逾期受訂 ${jys.overdue}＋本月受訂 ${jys.month}）−（備貨 ${jys.stock}＋採購在途 ${jys.transit}）＝ ${jys.gap}` })
+  else lights.push({ key: 'gap', level: jys.gap > 0 ? 'red' : 'green', title: LIGHT_TITLES.gap, detail: `（逾期受訂 ${jys.overdue}＋本月受訂 ${jys.month}）−（備貨 ${jys.stock}＋採購在途 ${jys.transit}）＝ ${jys.gap}`,
+    ...(jys.gap > 0 ? { figure: `差 ${jys.gap}`, note: `客人訂了 ${jys.overdue + jys.month} 台，手上加在途只有 ${jys.stock + jys.transit} 台` } : {}) })
 
   // 6. 新單變慢
   const nextShip = c?.m?.next_ship ?? null, prevNextShip = p?.m?.next_ship ?? null
@@ -246,7 +263,8 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   else {
     const diff = (t(nextShip) - t(prevNextShip)) / DAY
     const level: Level = diff >= 7 ? 'red' : diff > 0 ? 'yellow' : 'green'
-    lights.push({ key: 'slower', level, title: LIGHT_TITLES.slower, detail: `新下單預計可出貨日：${md(prevNextShip)} → ${md(nextShip)}${diff > 0 ? `（晚 ${diff} 天）` : ''}` })
+    lights.push({ key: 'slower', level, title: LIGHT_TITLES.slower, detail: `新下單預計可出貨日：${md(prevNextShip)} → ${md(nextShip)}${diff > 0 ? `（晚 ${diff} 天）` : ''}`,
+      ...(diff > 0 ? { figure: `晚 ${diff} 天`, note: `現在下單 ${md(nextShip)} 才出貨（原本 ${md(prevNextShip)}）` } : {}) })
   }
 
   // ---- 白話說明 ----
@@ -270,13 +288,23 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   if (L.slower.level === 'red' || L.slower.level === 'yellow') say.push(`現在下新單要等到 ${md(nextShip)} 才能出貨（${pl}是 ${md(prevNextShip)}）。`)
   if (!say.length) say.push('目前沒有明顯風險。')
 
+  // 一句話結論：缺多少、近期會到多少
+  const nearQty = sum(weeks.map((w) => w.qty))
+  const nearAdj = accuracy ? sum(weeks.map((w) => w.adjusted ?? 0)) : null
+  const parts: string[] = []
+  parts.push(short > 0 ? `${channel}缺 ${short} 台` : `${channel}目前不缺貨`)
+  if (isJys && nearQty > 0) parts.push(nearAdj !== null && nearAdj < nearQty * 0.8 ? `庫存表說會分到 ${nearQty} 台，實際可能只到約 ${nearAdj} 台` : `庫存表說會分到 ${nearQty} 台`)
+  else if (isJys && short > 0) parts.push('庫存表還沒排到貨')
+  else if (!isJys && short > 0) parts.push(`LG 可用＋海運共 ${supply} 台，各通路要 ${allocTotal} 台`)
+  const headline = parts.join('，') + '。'
+
   const reds = lights.filter((l) => l.level === 'red').length
   const yellows = lights.filter((l) => l.level === 'yellow').length
   return {
     model, status: c?.m?.status ?? null, channel,
     avail, sea, seaW: inv?.w ?? [], seaNoEta: inv ? inv.noeta : null, po: inv ? inv.po : null,
     short, pending, shortSource, deptShort: c?.m?.ordered ?? null, allocTotal, allocBy,
-    jys: isJys ? jys : null, weeks: isJys ? weeks : [], accuracy, nextShip, prevNextShip, prevDate: prev?.reportDate ?? null,
+    jys: isJys ? jys : null, weeks: isJys ? weeks : [], accuracy, nextShip, prevNextShip, prevDate: prev?.reportDate ?? null, supply, prevW1: p?.inv ? pw1 : null, headline,
     lights, reds, yellows, delayed, text: say.join(''),
   }
 }
