@@ -14,7 +14,7 @@ const SHORT_STRIPES = { backgroundImage: 'repeating-linear-gradient(135deg, rgb(
 export interface BarRow { label: string; value: number; kind: 'need' | 'plan' | 'likely'; hint?: string }
 
 /** 同一把尺的橫條（缺貨 vs 會到） */
-export function CompareBars({ rows, label, testId }: { rows: BarRow[]; label: string; testId?: string }) {
+export function CompareBars({ rows, label, testId, unit = '台' }: { rows: BarRow[]; label: string; testId?: string; unit?: string }) {
   const max = Math.max(1, ...rows.map((r) => r.value))
   return (
     <figure aria-label={label} data-testid={testId}>
@@ -23,7 +23,7 @@ export function CompareBars({ rows, label, testId }: { rows: BarRow[]; label: st
           <div key={r.label} data-bar={r.kind} data-value={r.value}>
             <div className="flex items-baseline justify-between gap-3 text-[14px]">
               <span className="text-ink/85">{r.label}</span>
-              <span className="tabular-nums text-ink">{r.value}<span className="ml-0.5 text-[12px] text-sub">台</span></span>
+              <span className="tabular-nums text-ink">{r.value}<span className="ml-0.5 text-[12px] text-sub">{unit}</span></span>
             </div>
             <div className="mt-1 h-3 rounded-[4px] bg-white/[0.05]">
               <div
@@ -35,7 +35,7 @@ export function CompareBars({ rows, label, testId }: { rows: BarRow[]; label: st
           </div>
         ))}
       </div>
-      <figcaption className="sr-only">{rows.map((r) => `${r.label} ${r.value} 台`).join('，')}</figcaption>
+      <figcaption className="sr-only">{rows.map((r) => `${r.label} ${r.value} ${unit}`).join('，')}</figcaption>
     </figure>
   )
 }

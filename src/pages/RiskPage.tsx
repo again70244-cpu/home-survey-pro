@@ -1,20 +1,25 @@
 /**
- * 型號到貨風險：所有型號清單（有缺貨或有警示的才列出），依風險排序
+ * 型號到貨風險：清單
+ * 預設只列出這個通路有缺貨的型號（可切到全部），依風險排序；上方概況圖；匯出與上傳收在「工具」
  * 資料：每週 LG 庫存表（雲端自動同步）＋ 選填的集雅社出貨狀況（只在這台裝置）
  */
 import { useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useUserId } from '../auth/AuthProvider'
 import { Icon, IconButton, PageTitle, StickySearch, TopBar } from '../components/ui'
-import { LightChips, download } from '../components/RiskParts'
+import { download } from '../components/RiskParts'
 import { StatusChip } from '../components/StockCharts'
 import { refreshRisk, removeShipFile, saveShipFile, todayTw, useRisk, useRiskPhase, useShipFiles } from '../stock/risk'
-import { cancelledList, computeAll, delayList, DEFAULT_CHANNEL, listChannels, md, type RiskInput } from '../stock/riskCalc'
+import { cancelledList, computeAll, delayList, DEFAULT_CHANNEL, LIGHT_TITLES, listChannels, md, type LightKey, type ModelRisk, type RiskInput } from '../stock/riskCalc'
 import { cancelledRows, delayRows } from '../stock/riskExport'
 import { parseShipFile } from '../stock/shipFile'
 import { toCsv, writeXlsx } from '../lib/xlsx'
 
 const PAGE = 60
+/** 列表上警示的排列順序：越影響客人拿到貨的越前面 */
+const ORDER: LightKey[] = ['delay', 'stuck', 'forecast', 'gap', 'slower', 'grab']
+const redKeys = (r: ModelRisk) => ORDER.filter((k) => r.lights.some((l) => l.key === k && l.level === 'red'))
+const yellowKeys = (r: ModelRisk) => ORDER.filter((k) => r.lights.some((l) => l.key === k && l.level === 'yellow'))
 
 export function RiskPage() {
   const userId = useUserId()
@@ -25,7 +30,8 @@ export function RiskPage() {
   const phase = useRiskPhase()
   const ships = useShipFiles(userId)
   const [q, setQ] = useState('')
-  const [redOnly, setRedOnly] = useState(false)
+  const [showAll, setShowAll] = useState(false)
+  const [issue, setIssue] = useState<LightKey | null>(null)
   const [limit, setLimit] = useState(PAGE)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -37,8 +43,16 @@ export function RiskPage() {
   const all = useMemo(() => (input ? computeAll(input) : []), [input])
   const channels = useMemo(() => listChannels(data?.cur ?? null), [data])
   const key = q.trim().toUpperCase()
-  const list = useMemo(() => all.filter((r) => (!redOnly || r.reds > 0) && (!key || r.model.toUpperCase().includes(key))), [all, redOnly, key])
-  const reds = all.filter((r) => r.reds > 0).length
+  const shortList = useMemo(() => all.filter((r) => r.short > 0), [all])
+  const base = showAll ? all : shortList
+  const list = useMemo(() => base.filter((r) => (!key || r.model.toUpperCase().includes(key)) && (!issue || redKeys(r).includes(issue))), [base, key, issue])
+  const shortQty = shortList.reduce((s, r) => s + r.short, 0)
+  // 概況圖：有缺貨的型號裡，各種紅燈各有幾款
+  const issueRows = useMemo(() => ORDER.map((k) => ({ key: k, label: LIGHT_TITLES[k], value: base.filter((r) => redKeys(r).includes(k)).length }))
+    .filter((x) => x.value > 0).sort((a, b) => b.value - a.value), [base])
+  const issueMax = Math.max(1, ...issueRows.map((x) => x.value))
+  const latestShip = ships.length ? [...ships].sort((a, b) => b.date.localeCompare(a.date))[0] : null
+  const shipUsed = !!latestShip && !!data?.cur && latestShip.date > data.cur.reportDate && channel === DEFAULT_CHANNEL
   const delays = useMemo(() => (input ? delayList(input) : []), [input])
   const cancels = useMemo(() => cancelledList(ships), [ships])
 
@@ -65,13 +79,21 @@ export function RiskPage() {
 
   return (
     <div className="min-h-dvh pb-16">
-      <TopBar left={<IconButton label="返回到貨" onClick={() => nav('/stock')}>{Icon.back}到貨</IconButton>} />
+      <TopBar
+        left={<IconButton label="返回到貨" onClick={() => nav('/stock')}>{Icon.back}到貨</IconButton>}
+        right={state === 'ready' ? (
+          <button type="button" aria-label={phase === 'loading' ? '更新中' : '重新整理'} onClick={() => void refreshRisk(userId)} disabled={phase === 'loading'}
+            className="glass flex h-11 w-11 items-center justify-center rounded-full text-sub active:text-ink">
+            <span className={phase === 'loading' ? 'animate-spin' : ''}>{Icon.refresh}</span>
+          </button>
+        ) : undefined}
+      />
       <main className="mx-auto max-w-2xl px-6">
         <PageTitle
           title="到貨風險"
           meta={data?.cur ? (
             <>
-              <span data-testid="risk-source">{md(data.cur.reportDate)} 庫存表{data.prev ? `・比對 ${md(data.prev.reportDate)}` : '・還沒有上一期'}</span>
+              <span data-testid="risk-source">{md(data.cur.reportDate)} 庫存表{data.prev ? `・比對 ${md(data.prev.reportDate)}` : '・還沒有上一期'}{shipUsed ? `・缺貨用 ${md(latestShip!.date)} 出貨狀況` : ''}</span>
               {data.cur.sheetDate && data.cur.sheetDate !== data.cur.reportDate && <span className="text-[#f6c27a]" data-testid="risk-date-mismatch">表名日期 {md(data.cur.sheetDate)} 與檔名不一致</span>}
             </>
           ) : undefined}
@@ -94,43 +116,80 @@ export function RiskPage() {
                   {channels.map((c) => <option key={c} value={c} className="bg-canvas">{c}</option>)}
                 </select>
               </label>
-              <button type="button" aria-pressed={redOnly} onClick={() => setRedOnly((v) => !v)} className={`h-10 rounded-full px-4 text-[14px] transition-colors duration-500 ${redOnly ? 'border border-[#f87171]/60 bg-[#f87171]/20 text-[#fecaca]' : 'glass text-ink'}`}>
-                只看紅燈 {reds}
-              </button>
-              <button type="button" onClick={() => void refreshRisk(userId)} className="ml-auto h-10 rounded-full px-3 text-[13px] text-sub active:text-ink" disabled={phase === 'loading'}>
-                {phase === 'loading' ? '更新中…' : '重新整理'}
-              </button>
+              <div className="glass flex h-10 items-center rounded-full p-1 text-[14px]" role="group" aria-label="顯示範圍">
+                {([[false, `有缺貨 ${shortList.length}`], [true, `全部 ${all.length}`]] as const).map(([v, label]) => (
+                  <button key={label} type="button" aria-pressed={showAll === v} onClick={() => { setShowAll(v); setLimit(PAGE) }}
+                    className={`h-8 rounded-full px-3 transition-colors duration-300 ${showAll === v ? 'bg-white/15 text-ink' : 'text-sub'}`}>{label}</button>
+                ))}
+              </div>
             </div>
-            <p className="mt-3 text-[13px] text-sub" data-testid="risk-summary">
-              {all.length} 款有缺貨或警示・紅燈 {reds} 款{key || redOnly ? `・顯示 ${list.length} 款` : ''}
-            </p>
 
-            <ul className="mt-2 divide-y divide-white/[0.07] overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03]" aria-label="風險型號">
-              {list.slice(0, limit).map((r) => (
-                <li key={r.model}>
-                  <button type="button" onClick={() => nav(`/stock/risk/${encodeURIComponent(r.model)}${channel === DEFAULT_CHANNEL ? '' : `?ch=${encodeURIComponent(channel)}`}`)} className="flex w-full items-start gap-3 px-4 py-3.5 text-left active:bg-white/[0.05]" data-model={r.model}>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-[17px] text-ink">{r.model}</span>
-                        <StatusChip status={r.status} />
+            {/* 概況：缺幾款、幾台；最常見的問題 */}
+            <section className="glass-card mt-3 p-4" data-testid="risk-overview">
+              <p className="text-[16px] leading-relaxed text-ink" data-testid="risk-summary">
+                {shortList.length ? <>{channel}有 <b className="font-normal text-[#fca5a5]">{shortList.length}</b> 款缺貨，共 {shortQty} 台</> : `${channel}目前沒有缺貨`}
+              </p>
+              {issueRows.length > 0 && (
+                <>
+                  <p className="mt-3 text-[13px] text-sub">最常見的紅燈（款數，點一下只看這一種）</p>
+                  <ul className="mt-1.5 space-y-0.5" aria-label="最常見的問題" data-testid="chart-issues">
+                    {issueRows.map((x) => (
+                      <li key={x.key}>
+                        <button type="button" aria-pressed={issue === x.key} onClick={() => { setIssue(issue === x.key ? null : x.key); setLimit(PAGE) }} data-bar={x.key} data-value={x.value}
+                          className={`grid w-full grid-cols-[5.5em_1fr_2.5em] items-center gap-2 rounded-lg px-1.5 py-1.5 text-left text-[14px] ${issue === x.key ? 'bg-white/10' : issue ? 'opacity-50' : ''}`}>
+                          <span className="text-ink/85">{x.label}</span>
+                          <span className="h-2.5 rounded-[4px] bg-white/[0.05]"><span className="block h-full rounded-[4px] bg-[#f87171]/75" style={{ width: `${Math.max(3, (x.value / issueMax) * 100)}%` }} /></span>
+                          <span className="text-right tabular-nums text-ink">{x.value}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  {issue && <button type="button" onClick={() => setIssue(null)} className="mt-1 text-[13px] text-accent">顯示全部問題</button>}
+                </>
+              )}
+            </section>
+
+            <ul className="mt-4 divide-y divide-white/[0.07] overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03]" aria-label="風險型號">
+              {list.slice(0, limit).map((r) => {
+                const rk = redKeys(r), yk = yellowKeys(r)
+                const keys = rk.length ? rk : yk
+                return (
+                  <li key={r.model}>
+                    <button type="button" onClick={() => nav(`/stock/risk/${encodeURIComponent(r.model)}${channel === DEFAULT_CHANNEL ? '' : `?ch=${encodeURIComponent(channel)}`}`)}
+                      className="relative flex w-full items-center gap-3 py-3 pl-5 pr-3 text-left active:bg-white/[0.05]" data-model={r.model} data-reds={rk.join(',')}>
+                      <span className={`absolute inset-y-3 left-0 w-1 rounded-r ${rk.length ? 'bg-[#f87171]' : yk.length ? 'bg-[#f5b04a]' : 'bg-transparent'}`} aria-hidden />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-[17px] text-ink">{r.model}</span>
+                          <StatusChip status={r.status} />
+                        </div>
+                        <div className={`mt-0.5 truncate text-[13px] ${rk.length ? 'text-[#fca5a5]' : 'text-sub'}`}>
+                          {keys.length ? <>{rk.length ? `${rk.length} 個紅燈：` : `${yk.length} 個黃燈：`}{keys.slice(0, 2).map((k) => LIGHT_TITLES[k]).join('、')}{keys.length > 2 ? ` 等` : ''}</> : '沒有警示'}
+                        </div>
                       </div>
-                      <div className="mt-1.5"><LightChips lights={r.lights} /></div>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <div className="text-[12px] text-sub">缺貨</div>
-                      <div className={`text-[20px] font-light tabular-nums ${r.short > 0 ? 'text-ink' : 'text-sub'}`}>{r.short}</div>
-                    </div>
-                    <span className="self-center text-sub" aria-hidden>{Icon.chevron}</span>
-                  </button>
-                </li>
-              ))}
-              {!list.length && <li className="px-4 py-8 text-center text-[15px] text-sub">{key ? '找不到符合的型號（只列出有缺貨或警示的型號）' : '目前沒有需要注意的型號'}</li>}
+                      <div className="shrink-0 text-right">
+                        <div className={`text-[20px] font-light tabular-nums leading-none ${r.short > 0 ? 'text-ink' : 'text-sub'}`}>{r.short > 0 ? r.short : '–'}</div>
+                        <div className="mt-1 text-[11px] text-sub">{r.short > 0 ? '缺貨台數' : '不缺'}</div>
+                      </div>
+                      <span className="text-sub" aria-hidden>{Icon.chevron}</span>
+                    </button>
+                  </li>
+                )
+              })}
+              {!list.length && <li className="px-4 py-8 text-center text-[15px] text-sub">{key ? `找不到符合的型號${showAll ? '' : '（目前只列出有缺貨的，可切到「全部」）'}` : showAll ? '目前沒有需要注意的型號' : '目前沒有缺貨的型號'}</li>}
             </ul>
             {list.length > limit && (
               <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="glass mt-3 h-11 w-full rounded-full text-[14px] text-ink">再顯示 {Math.min(PAGE, list.length - limit)} 款（共 {list.length} 款）</button>
             )}
 
-            <section className="mt-8" aria-label="清單匯出">
+            {/* 工具：匯出、上傳出貨狀況（不常用，收起來） */}
+            <details className="group mt-6 rounded-2xl border border-white/10 bg-white/[0.02]" data-testid="risk-tools">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 px-4 text-[15px] text-ink/85">
+                <span>匯出清單、上傳出貨狀況<span className="ml-1.5 text-[12px] text-sub">{latestShip ? `已有 ${md(latestShip.date)} 出貨狀況` : ''}</span></span>
+                <span className="text-sub transition group-open:rotate-180" aria-hidden>⌄</span>
+              </summary>
+              <div className="border-t border-white/10 px-4 pb-5 pt-3">
+            <section aria-label="清單匯出">
               <h2 className="text-[15px] text-sub">清單匯出</h2>
               <div className="mt-2 space-y-2">
                 {([['delay', '交期延後清單', delays.length], ['cancel', '已取消清單', cancels.length]] as const).map(([k, label, n]) => (
@@ -146,7 +205,7 @@ export function RiskPage() {
               </div>
             </section>
 
-            <section className="mt-8" aria-label="集雅社出貨狀況">
+            <section className="mt-6" aria-label="集雅社出貨狀況">
               <h2 className="text-[15px] text-sub">集雅社出貨狀況（選填）</h2>
               <p className="mt-1 text-[13px] leading-relaxed text-sub">補上兩期庫存表之間最新的缺貨量與預計到貨日。檔案只在這台裝置讀取，不會上傳。</p>
               <ul className="mt-2 space-y-2">
@@ -162,8 +221,10 @@ export function RiskPage() {
               </ul>
               <input ref={fileRef} type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple className="hidden" onChange={(e) => void onFiles(e.target.files)} data-testid="ship-input" />
               <button type="button" onClick={() => fileRef.current?.click()} className="glass mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-full text-[15px] text-ink">{Icon.plus}選擇出貨狀況檔案</button>
-              {msg && <p className={`mt-2 text-[14px] ${msg.ok ? 'text-[#86efac]' : 'text-[#fca5a5]'}`} role="status">{msg.text}</p>}
             </section>
+              </div>
+            </details>
+            {msg && <p className={`mt-2 text-[14px] ${msg.ok ? 'text-[#86efac]' : 'text-[#fca5a5]'}`} role="status">{msg.text}</p>}
           </main>
         </>
       )}

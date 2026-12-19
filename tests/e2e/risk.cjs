@@ -109,25 +109,34 @@ const shipFile = (eta) => xlsx([{ name: '出貨資料', rows: [SHIP_HEAD, SHIP_E
   const models = await list.locator('button[data-model]').evaluateAll((xs) => xs.map((x) => x.dataset.model))
   check(models[0] === HB && models.includes(HW) && !models.includes('LSN22DDHST'), `依風險排序、沒有風險的不列出：${models.join(',')}`)
   const hbRow = list.locator(`button[data-model="${HB}"]`)
-  const hbLights = await hbRow.locator('[data-level="red"]').evaluateAll((xs) => xs.map((x) => x.dataset.light).sort())
+  const hbLights = (await hbRow.getAttribute('data-reds')).split(',').sort()
   check(JSON.stringify(hbLights) === JSON.stringify(['delay', 'forecast', 'gap', 'grab', 'slower', 'stuck']), `HB 六個紅燈：${hbLights.join(',')}`)
   check((await hbRow.textContent()).includes('86'), 'HB 缺貨 86 台（只算已有訂單）')
-  check((await p.getByTestId('risk-summary').textContent()).includes('紅燈 2 款'), '摘要：紅燈 2 款')
+  check((await p.getByTestId('risk-summary').textContent()).includes('集雅社有 2 款缺貨'), `概況：${await p.getByTestId('risk-summary').textContent()}`)
+  const issues = await p.getByTestId('chart-issues').locator('[data-bar]').count()
+  check(issues >= 5, `概況圖：最常見的問題 ${issues} 項`)
+  await p.getByTestId('chart-issues').locator('[data-bar="delay"]').click()
+  check(await until(async () => (await list.locator('button[data-model]').count()) === 1), '點「交期一直延」只看這一種：剩 HB')
+  await p.getByTestId('chart-issues').locator('[data-bar="delay"]').click()
+  check(await until(async () => (await list.locator('button[data-model]').count()) === 2), '再點一次取消篩選')
+  check((await hbRow.textContent()).includes('6 個紅燈：交期一直延、貨卡住 等'), '每列只寫最重要的兩個問題')
+  check(!(await p.getByTestId('ship-input').isVisible()) && !(await p.getByTestId('export-delay').isVisible()), '匯出與上傳預設收起來')
+  await p.screenshot({ path: path.join(S, 'risk-list-top.png'), fullPage: true })
 
   // 搜尋：完全相等的型號各自一列
   await p.getByLabel('搜尋風險型號').fill('sd250hw')
   check(await until(async () => (await list.locator('button[data-model]').count()) === 1) && (await list.locator(`button[data-model="${HW}"]`).count()) === 1, '搜尋 SD250HW 只出現 HW')
   await p.getByLabel('清除搜尋').click()
-  // 只看紅燈
-  await p.getByRole('button', { name: /只看紅燈/ }).click()
-  check(await p.getByRole('button', { name: /只看紅燈/ }).getAttribute('aria-pressed') === 'true', '只看紅燈：按下')
-  await p.getByRole('button', { name: /只看紅燈/ }).click()
+  // 有缺貨／全部
+  await p.getByRole('button', { name: /^全部/ }).click()
+  check(await p.getByRole('button', { name: /^全部/ }).getAttribute('aria-pressed') === 'true', '切到「全部」')
+  await p.getByRole('button', { name: /^有缺貨/ }).click()
 
   // 切換通路
   await p.getByLabel('通路').selectOption('秀翔')
   await until(async () => (await hbRow.textContent()).includes('26'))
   check((await hbRow.textContent()).includes('26'), '切到秀翔：HB 缺貨 26 台')
-  check(await hbRow.locator('[data-light="forecast"]').count() === 0, '秀翔沒有預估不準（預估只有集雅社）')
+  check(!(await hbRow.getAttribute('data-reds')).includes('forecast'), '秀翔沒有預估不準（預估只有集雅社）')
   await p.getByLabel('通路').selectOption('集雅社')
 
   // 型號詳細
@@ -170,6 +179,7 @@ const shipFile = (eta) => xlsx([{ name: '出貨資料', rows: [SHIP_HEAD, SHIP_E
   const f2 = { name: '集雅社出貨狀況-261217.xlsx', mimeType: MIME, buffer: shipFile('2026-12-21') }
   const reqs = []
   p.on('request', (r) => { if (['POST', 'PATCH', 'PUT'].includes(r.method()) && !r.url().includes('/auth/')) reqs.push(r.url()) })
+  await p.getByText('匯出清單、上傳出貨狀況').click()
   await p.getByTestId('ship-input').setInputFiles([f1, f2])
   check(await until(async () => (await p.getByTestId('ship-file').count()) === 2), '兩份出貨狀況都讀到')
   check(reqs.length === 0, `出貨狀況沒有上傳到任何地方（送出請求 ${reqs.length} 個）`)

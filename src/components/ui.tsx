@@ -194,6 +194,7 @@ const svg = (d: ReactNode, size = 20, w = 1.4) => (
 export const Icon = {
   back: svg(<path d="M15 18l-6-6 6-6" />, 22),
   plus: svg(<path d="M12 5v14M5 12h14" />, 20),
+  refresh: svg(<><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></>, 19),
   search: svg(<><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></>, 19),
   user: svg(<><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" /></>, 21),
   settings: svg(<><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></>, 21),
