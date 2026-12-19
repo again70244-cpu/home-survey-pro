@@ -6,6 +6,9 @@
  *   選擇函式 riskSyncSetup → 執行（第一次會一併匯入最近 5 週的庫存表，建立「上一期」比較基準）
  *   之後每 1 小時自動檢查一次；也可以手動執行 riskSyncNow
  *
+ * 沒寄到信箱的庫存表：放進雲端硬碟資料夾「LG庫存表補匯入」（riskSyncSetup 會自動建立），
+ *   下一次檢查就會和信件一起依日期排序匯入；比雲端最新一期還舊的檔案會略過（結果顯示 older）
+ *
  * 讀取的工作表（含隱藏工作表）：LGmmdd庫存表、訂單狀況、庫存表、供貨計劃表、分配量、集雅社庫存
  * 不讀取：寄庫倉
  *
@@ -26,6 +29,7 @@ var RS_LOOKBACK_DAYS = 35;
 var RS_MAX_PER_RUN = 5;
 var RS_DONE_KEY = 'RISK_SYNC_DONE_IDS';
 var RS_LAST_KEY = 'RISK_SYNC_LAST_RESULT';
+var RS_DRIVE_FOLDER = 'LG庫存表補匯入';
 var RS_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9.\-_/+ ]{0,59}$/;
 
 // ---------------------------------------------------------------------------
@@ -39,6 +43,7 @@ function riskSyncSetup() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'riskSyncScheduled') ScriptApp.deleteTrigger(t);
   });
+  if (!DriveApp.getFoldersByName(RS_DRIVE_FOLDER).hasNext()) DriveApp.createFolder(RS_DRIVE_FOLDER);
   ScriptApp.newTrigger('riskSyncScheduled').timeBased().everyHours(RS_CHECK_HOURS).create();
   var r = riskSyncRun_();
   Logger.log('風險判斷同步已安裝（每 ' + RS_CHECK_HOURS + ' 小時檢查一次）。首次結果：' + JSON.stringify(r));
@@ -60,41 +65,84 @@ function riskSyncUrl_() {
   return p ? p.replace(/product-sync\/?$/, 'risk-sync') : null;
 }
 
-/** 由舊到新匯入還沒匯入過的庫存表（第一次會補最近幾週，之後通常每週一封） */
+/**
+ * 由舊到新匯入還沒匯入過的庫存表（第一次會補最近幾週，之後通常每週一封）
+ * 來源：Gmail（寄件者 STOCK_SYNC_SENDER）＋ Google 雲端硬碟資料夾「LG庫存表補匯入」
+ * 兩種來源一起依日期排序，所以沒寄到信箱的那一週，把檔案放進資料夾就能補上，順序也不會亂
+ */
 function riskSyncRun_() {
   var props = PropertiesService.getScriptProperties();
   var sender = riskSender_();
   if (!sender) return { at: new Date().toISOString(), found: 0, results: [{ code: 0, error: '尚未設定 STOCK_SYNC_SENDER' }] };
   var done = JSON.parse(props.getProperty(RS_DONE_KEY) || '[]');
-  var msgs = [];
+  var items = riskMailItems_(sender).concat(riskDriveItems_());
+  items.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+  var todo = items.filter(function (x) { return done.indexOf(x.id) < 0; }).slice(-RS_MAX_PER_RUN);
+  var results = [];
+  for (var i = 0; i < todo.length; i++) {
+    var it = todo[i], r;
+    try {
+      r = riskSend_(it.build());
+    } catch (e) {
+      r = { code: 0, error: String(e && e.message || e) };
+    }
+    r.source = it.label;
+    results.push(r);
+    if (r.code !== 200) break; // 依序匯入：失敗就停，下次再從這份開始
+    done.push(it.id);
+  }
+  props.setProperty(RS_DONE_KEY, JSON.stringify(done.slice(-80)));
+  var summary = { at: new Date().toISOString(), found: items.length, results: results };
+  props.setProperty(RS_LAST_KEY, JSON.stringify(summary).slice(0, 8000));
+  return summary;
+}
+
+/** 排序用日期：名稱裡的 LGyymmdd 優先，沒有就用收信／上傳日期 */
+function riskSortKey_(name, date) {
+  var m = /LG(\d{2})(\d{2})(\d{2})/.exec(String(name || ''));
+  var d = m ? riskIso_(2000 + Number(m[1]), Number(m[2]), Number(m[3])) : Utilities.formatDate(date, 'Asia/Taipei', 'yyyy-MM-dd');
+  return d + ' ' + date.toISOString();
+}
+
+function riskMailItems_(sender) {
+  var out = [];
   GmailApp.search('from:' + sender + ' subject:' + RS_SUBJECT_KEYWORD + ' has:attachment newer_than:' + RS_LOOKBACK_DAYS + 'd', 0, 20).forEach(function (th) {
     th.getMessages().forEach(function (m) {
       if (String(m.getFrom() || '').toLowerCase().indexOf(sender) < 0) return;
       if (String(m.getSubject() || '').indexOf(RS_SUBJECT_KEYWORD) < 0) return;
-      msgs.push(m);
+      out.push({
+        id: m.getId(), label: '信件：' + m.getSubject(),
+        key: riskSortKey_(m.getSubject() + ' ' + m.getAttachments().map(function (a) { return a.getName(); }).join(' '), m.getDate()),
+        build: function () {
+          var att = riskPickAttachment_(m.getAttachments());
+          return riskBuildPayload_(att.parsed, m.getSubject(), att.name, m.getDate(), m.getId());
+        },
+      });
     });
   });
-  msgs.sort(function (a, b) { return a.getDate().getTime() - b.getDate().getTime(); });
-  var todo = msgs.filter(function (m) { return done.indexOf(m.getId()) < 0; }).slice(-RS_MAX_PER_RUN);
-  var results = [];
-  for (var i = 0; i < todo.length; i++) {
-    var m = todo[i], r;
-    try {
-      var att = riskPickAttachment_(m.getAttachments());
-      var payload = riskBuildPayload_(att.parsed, m.getSubject(), att.name, m.getDate(), m.getId());
-      r = riskSend_(payload);
-    } catch (e) {
-      r = { code: 0, error: String(e && e.message || e) };
+  return out;
+}
+
+/** 雲端硬碟「LG庫存表補匯入」資料夾裡的 .xlsx（只讀你自己的這個資料夾，不會動到檔案） */
+function riskDriveItems_() {
+  var out = [];
+  var it = DriveApp.getFoldersByName(RS_DRIVE_FOLDER);
+  while (it.hasNext()) {
+    var files = it.next().getFiles();
+    while (files.hasNext()) {
+      (function (f) {
+        if (!/\.xlsx$/i.test(f.getName()) || f.isTrashed()) return;
+        var id = 'd_' + f.getId();
+        out.push({
+          id: id, label: '雲端硬碟：' + f.getName(), key: riskSortKey_(f.getName(), f.getDateCreated()),
+          build: function () {
+            return riskBuildPayload_(riskParseXlsx_(f.getBlob()), '', f.getName(), f.getDateCreated(), id);
+          },
+        });
+      })(files.next());
     }
-    r.subject = m.getSubject();
-    results.push(r);
-    if (r.code !== 200) break; // 依序匯入：失敗就停，下次再從這封開始
-    done.push(m.getId());
   }
-  props.setProperty(RS_DONE_KEY, JSON.stringify(done.slice(-60)));
-  var summary = { at: new Date().toISOString(), found: msgs.length, results: results };
-  props.setProperty(RS_LAST_KEY, JSON.stringify(summary).slice(0, 8000));
-  return summary;
+  return out;
 }
 
 function riskSend_(payload) {

@@ -132,14 +132,22 @@ const BOOK_1212 = () => lgBook({
 })
 
 // ---- 模擬 Apps Script 環境 ----------------------------------------------
-function makeEnv(mails: { id: string; subject: string; date: string; xlsx: Uint8Array; name?: string }[], fetchImpl?: (url: string, o: any) => { code: number; body: string }) {
+function makeEnv(mails: { id: string; subject: string; date: string; xlsx: Uint8Array; name?: string }[], fetchImpl?: (url: string, o: any) => { code: number; body: string }, driveFiles: { id: string; name: string; date: string; xlsx: Uint8Array }[] = []) {
   const props = new Map<string, string>([['PRODUCT_SYNC_URL', 'https://x.supabase.co/functions/v1/product-sync'], ['PRODUCT_SYNC_SECRET', SECRET], ['STOCK_SYNC_SENDER', 'stock-sender@example.com']])
   const sent: { url: string; opts: any }[] = []
   const blob = (name: string, data: Uint8Array) => ({ getName: () => name, getDataAsString: () => strFromU8(data), copyBlob() { return this }, setContentType(t: string) { (this as any).type = t; return this }, bytes: data, type: 'x' as string })
+  const iter = <T,>(xs: T[]) => { let i = 0; return { hasNext: () => i < xs.length, next: () => xs[i++] } }
   const msgs = mails.map((m) => ({ getId: () => m.id, getFrom: () => 'S <stock-sender@example.com>', getSubject: () => m.subject, getDate: () => new Date(m.date), getAttachments: () => [blob(m.name ?? m.subject + '.xlsx', m.xlsx)] }))
   const ctx: any = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props.get(k) ?? null, setProperty: (k: string, v: string) => void props.set(k, v) }) },
     GmailApp: { search: () => [{ getMessages: () => msgs }] },
+    DriveApp: {
+      getFoldersByName: (n: string) => {
+        const list = n === 'LG庫存表補匯入' && driveFiles.length ? [{ getFiles: () => iter(driveFiles.map((f) => ({ getId: () => f.id, getName: () => f.name, isTrashed: () => false, getDateCreated: () => new Date(f.date), getBlob: () => blob(f.name, f.xlsx) }))) }] : []
+        return iter(list)
+      },
+      createFolder: () => {},
+    },
     Utilities: {
       unzip: (b: { bytes: Uint8Array; type?: string }) => {
         if (b.type !== 'application/zip') throw new Error('ContentType 應為 application/zip')
@@ -487,5 +495,21 @@ d('risk 資料表：交期歷程與權限', () => {
       await c.query('reset role').catch(() => {})
       await c.end()
     }
+  })
+
+  it('沒寄到信箱的那一週：放進雲端硬碟資料夾，和信件一起依日期排序匯入', () => {
+    const env = makeEnv(
+      [{ id: '18c0ffee0000m1', subject: 'LG261128庫存表', date: '2026-11-28T08:00:00Z', xlsx: BOOK_1128() }],
+      undefined,
+      [{ id: '1AbC_def-ghIJKlmnop', name: 'LG261212庫存表 - 集雅社.xlsx', date: '2026-12-18T03:00:00Z', xlsx: BOOK_1212() }],
+    )
+    const r = env.ctx.riskSyncRun_()
+    expect(r.results.map((x: any) => [x.report_date, x.code])).toEqual([['2026-11-28', 200], ['2026-12-12', 200]])
+    expect(r.results[1].source).toMatch(/^雲端硬碟：/)
+    const p = JSON.parse(env.sent[1].opts.payload)
+    expect(p.message_id).toBe('d_1AbC_def-ghIJKlmnop')
+    expect(() => validatePayload(p)).not.toThrow()
+    for (const x of PII) expect(env.sent[1].opts.payload).not.toContain(x)
+    expect(env.ctx.riskSyncRun_().results).toEqual([]) // 已匯入過的檔案不會重送
   })
 })
