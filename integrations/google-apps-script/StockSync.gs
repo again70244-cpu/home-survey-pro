@@ -4,9 +4,10 @@
  * 安裝（與「LG 產品同步」放在同一個 Apps Script 專案，共用同一組密鑰，不需要新增指令碼屬性）：
  *   試算表 → 擴充功能 → Apps Script → 左側「檔案」旁的 ＋ → 指令碼 → 命名 StockSync → 貼上本檔 → 儲存
  *   專案設定 → 指令碼屬性 新增 STOCK_SYNC_SENDER = 庫存表寄件者的 Email（寄件者不寫在程式碼裡）
- *   選擇函式 stockSyncSetup → 執行 → 授權（會要求讀取 Gmail：用來找每週的庫存表附件）
+ *   選擇函式 stockSyncSetup → 執行 → 授權（會要求讀取 Gmail 和雲端硬碟：用來找每週的庫存表）
  *   之後每 1 小時自動檢查一次；也可以手動執行 stockSyncNow
- *   每次只採用「最近一封」庫存表，較舊的信不處理
+ *   每次只採用「最新一份」庫存表，較舊的不處理
+ *   信沒寄到時：把庫存表（檔名含 LGyymmdd）放進雲端硬碟資料夾「LG庫存表補匯入」，一小時內自動匯入
  *
  * 安全
  * - 只找指定寄件者（指令碼屬性 STOCK_SYNC_SENDER）、主旨含「庫存表」的信件附件
@@ -17,6 +18,7 @@
  */
 
 var SS_SUBJECT_KEYWORD = '庫存表';
+var SS_DRIVE_FOLDER = 'LG庫存表補匯入'; // 信沒寄到時，把庫存表放進這個雲端硬碟資料夾（和到貨判斷共用）
 var SS_CHECK_HOURS = 1;
 var SS_DONE_KEY = 'STOCK_SYNC_DONE_IDS';
 var SS_LAST_KEY = 'STOCK_SYNC_LAST_RESULT';
@@ -55,42 +57,80 @@ function stockSyncUrl_() {
   return p ? p.replace(/product-sync\/?$/, 'stock-sync') : null;
 }
 
-/** 找出最近一封庫存表；還沒匯入過才匯入 */
+/**
+ * 找出最近一份庫存表；還沒匯入過才匯入
+ * 來源：Gmail（寄件者 STOCK_SYNC_SENDER）＋ 雲端硬碟資料夾「LG庫存表補匯入」（和到貨判斷共用）
+ * 信沒寄到的那週，把檔案放進資料夾就會自動補上；兩種來源一起比日期，只用最新的一份
+ */
 function stockSyncRun_() {
   var props = PropertiesService.getScriptProperties();
   var sender = stockSender_();
   if (!sender) return { at: new Date().toISOString(), found: 0, results: [{ code: 0, error: '尚未設定 STOCK_SYNC_SENDER' }] };
   var done = JSON.parse(props.getProperty(SS_DONE_KEY) || '[]');
   var results = [];
-  var msgs = [];
+  var items = stockMailItems_(sender).concat(stockDriveItems_());
+  // 只用「最新一份」庫存表；較舊的一律略過（不解析、不送出）
+  items.sort(function (a, b) { return a.key < b.key ? 1 : a.key > b.key ? -1 : 0; });
+  var latest = items[0];
+  if (latest && done.indexOf(latest.id) < 0) {
+    var r;
+    try {
+      r = stockSend_(latest.build());
+      if (r.code === 200) items.forEach(function (x) { if (done.indexOf(x.id) < 0) done.push(x.id); });
+    } catch (e) {
+      r = { code: 0, error: String(e && e.message || e) };
+    }
+    r.subject = latest.label;
+    results.push(r);
+  }
+  props.setProperty(SS_DONE_KEY, JSON.stringify(done.slice(-40)));
+  var summary = { at: new Date().toISOString(), found: items.length, latest: latest ? latest.label : null, results: results };
+  props.setProperty(SS_LAST_KEY, JSON.stringify(summary).slice(0, 8000));
+  return summary;
+}
+
+/** 排序用日期：名稱裡的 LGyymmdd 優先，沒有就用收信／上傳日期 */
+function stockSortKey_(name, date) {
+  var m = /LG(\d{2})(\d{2})(\d{2})/.exec(String(name || ''));
+  var d = m ? '20' + m[1] + '-' + m[2] + '-' + m[3] : Utilities.formatDate(date, 'Asia/Taipei', 'yyyy-MM-dd');
+  return d + ' ' + date.toISOString();
+}
+
+function stockMailItems_(sender) {
+  var out = [];
   GmailApp.search('from:' + sender + ' subject:' + SS_SUBJECT_KEYWORD + ' has:attachment newer_than:21d', 0, 10).forEach(function (th) {
     th.getMessages().forEach(function (m) {
       var from = String(m.getFrom() || '').toLowerCase();
       if (from.indexOf(sender) < 0) return;
       if (String(m.getSubject() || '').indexOf(SS_SUBJECT_KEYWORD) < 0) return;
-      msgs.push(m);
+      out.push({
+        id: m.getId(), label: m.getSubject(), key: stockSortKey_(m.getSubject(), m.getDate()),
+        build: function () { return stockBuildPayload_(stockPickAttachment_(m.getAttachments()), m.getSubject(), m.getDate(), m.getId()); },
+      });
     });
   });
-  // 只用「最近一封」庫存表；較舊的信一律略過（不解析、不送出）
-  msgs.sort(function (a, b) { return b.getDate().getTime() - a.getDate().getTime(); });
-  var latest = msgs[0];
-  if (latest && done.indexOf(latest.getId()) < 0) {
-    var r;
-    try {
-      var parsed = stockPickAttachment_(latest.getAttachments());
-      var payload = stockBuildPayload_(parsed, latest.getSubject(), latest.getDate(), latest.getId());
-      r = stockSend_(payload);
-      if (r.code === 200) msgs.forEach(function (m) { if (done.indexOf(m.getId()) < 0) done.push(m.getId()); });
-    } catch (e) {
-      r = { code: 0, error: String(e && e.message || e) };
+  return out;
+}
+
+/** 雲端硬碟「LG庫存表補匯入」資料夾裡的 .xlsx（只讀這個資料夾，不會動到檔案） */
+function stockDriveItems_() {
+  var out = [];
+  if (typeof DriveApp === 'undefined') return out;
+  var it = DriveApp.getFoldersByName(SS_DRIVE_FOLDER);
+  while (it.hasNext()) {
+    var files = it.next().getFiles();
+    while (files.hasNext()) {
+      (function (f) {
+        if (!/\.xlsx$/i.test(f.getName()) || f.isTrashed()) return;
+        var id = 'd_' + f.getId();
+        out.push({
+          id: id, label: '雲端硬碟：' + f.getName(), key: stockSortKey_(f.getName(), f.getDateCreated()),
+          build: function () { return stockBuildPayload_(stockParseXlsx_(f.getBlob()), f.getName(), f.getDateCreated(), id); },
+        });
+      })(files.next());
     }
-    r.subject = latest.getSubject();
-    results.push(r);
   }
-  props.setProperty(SS_DONE_KEY, JSON.stringify(done.slice(-40)));
-  var summary = { at: new Date().toISOString(), found: msgs.length, latest: latest ? latest.getSubject() : null, results: results };
-  props.setProperty(SS_LAST_KEY, JSON.stringify(summary).slice(0, 8000));
-  return summary;
+  return out;
 }
 
 function stockSend_(payload) {

@@ -10,7 +10,8 @@ import { Icon, SettingsButton, STICKY_SEARCH_H, StickySearch, TabHeader } from '
 import { useNavigate } from 'react-router-dom'
 import { HeatCell, NewEolChip, StatusChip, WeekBars } from '../components/StockCharts'
 import { CATEGORY_LABEL, CATEGORY_ORDER, stockCategory, type StockCategory } from '../stock/categories'
-import { becameDiscontinued, daysSince, firstArrival, modelKey, refreshStock, shortDate, STALE_DAYS, total, useStock, useStockPhase, type StockRow } from '../stock/stock'
+import { StaleNotice } from '../components/StaleNotice'
+import { becameDiscontinued, firstArrival, modelKey, refreshStock, shortDate, total, useStock, useStockPhase, type StockRow } from '../stock/stock'
 
 export function StockPage() {
   const userId = useUserId()
@@ -72,7 +73,6 @@ export function StockPage() {
   const weekTotals = weeks.map((_, i) => list.reduce((s, r) => s + (r.arrivals[i] ?? 0), 0))
   const max = Math.max(1, ...list.flatMap((r) => r.arrivals))
   const newEol = useMemo(() => items.filter(becameDiscontinued), [items])
-  const stale = data?.reportDate ? daysSince(data.reportDate) > STALE_DAYS : false
 
   return (
     <div className="min-h-dvh pb-28">
@@ -102,11 +102,7 @@ export function StockPage() {
 
         {state === 'ready' && data && (
           <>
-            {stale && (
-              <p className="mb-2 rounded-2xl border border-[#f5b04a]/40 bg-[#f5b04a]/10 px-4 py-2.5 text-[14px] text-[#f6c27a]" data-testid="stock-stale">
-                已經 {daysSince(data.reportDate)} 天沒有新的庫存表，資料可能不是最新的
-              </p>
-            )}
+            {data.reportDate && <StaleNotice reportDate={data.reportDate} testId="stock-stale" />}
             {/* 本週變停產：平常一行，點開才列出型號 */}
             {!key && newEol.length > 0 && (
               <section className="mb-2 rounded-2xl border border-[#f87171]/40 bg-[#f87171]/10" aria-label="本週變停產" data-testid="stock-new-eol">

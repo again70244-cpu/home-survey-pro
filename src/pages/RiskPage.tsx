@@ -4,6 +4,7 @@
  * 預設只列出這個通路有缺貨的型號（可切到全部）、可只看紅燈；匯出與上傳收在「工具」
  * 資料：每週 LG 庫存表（雲端自動同步）＋ 選填的集雅社出貨狀況（只在這台裝置）
  */
+import { StaleNotice } from '../components/StaleNotice'
 import { useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useUserId } from '../auth/AuthProvider'
@@ -111,6 +112,7 @@ export function RiskPage() {
         <>
           <StickySearch value={q} onChange={(v) => { setQ(v); setLimit(PAGE) }} placeholder="搜尋型號，例如 SD250HB" label="搜尋風險型號" upper testId="risk-search" />
           <main className="mx-auto max-w-2xl px-6 pt-2">
+            <StaleNotice reportDate={data.cur.reportDate} testId="risk-stale" />
             <div className="flex flex-wrap items-center gap-2">
               <label className="glass flex h-10 items-center gap-2 rounded-full pl-4 pr-2 text-[14px] text-ink">
                 <span className="text-sub">通路</span>

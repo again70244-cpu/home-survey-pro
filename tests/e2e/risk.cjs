@@ -199,6 +199,20 @@ const shipFile = (eta) => xlsx([{ name: '出貨資料', rows: [SHIP_HEAD, SHIP_E
   check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '清單頁在手機寬度沒有左右捲動')
   await p.screenshot({ path: path.join(S, 'risk-list.png') })
 
+  // 庫存表太久沒更新：清單頁提醒放進雲端資料夾
+  {
+    const c2 = await browser.newContext({ ...devices['Pixel 7'] }); await grant(c2)
+    const old = new Date(Date.now() - 12 * 86400000).toISOString().slice(0, 10)
+    await c2.route('**/rest/v1/risk_snapshots*', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ ...CUR, report_date: old, sheet_date: old }, PREV]) }))
+    const q = await c2.newPage(); await login(q); await q.goto(URL + '#/stock/risk')
+    check(await until(async () => (await q.getByTestId('risk-stale').count()) === 1), '庫存表超過 8 天：顯示過期提醒')
+    const t = (await q.getByTestId('risk-stale').textContent()) ?? ''
+    check(t.includes('已經 12 天') && t.includes('LG庫存表補匯入'), `提醒寫出天數和雲端資料夾：${t}`)
+    await q.screenshot({ path: path.join(S, 'risk-stale.png') })
+    await c2.close()
+  }
+  check(await p.getByTestId('risk-stale').count() === (Date.now() - Date.parse('2026-12-12T00:00:00+08:00') > 9 * 86400000 ? 1 : 0), '最新庫存表沒過期時不提醒')
+
   // 登出：風險資料、出貨狀況一併清除
   await p.goto(URL + '#/settings')
   p.once('dialog', (d) => d.accept())

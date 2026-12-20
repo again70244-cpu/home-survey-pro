@@ -64,7 +64,7 @@ const ORDERS = { name: '訂單狀況', rows: [['Receiver Name', 'Receiver Addres
 const ALLOC = { name: '分配量', rows: [['Sold-to Name', 'Model', 'Qty'], [PII[3], '55QNED86BTA', 500]] }
 
 // ---- 模擬 Apps Script 環境 ----------------------------------------------
-function makeEnv(opts: { attachments?: { name: string; xlsx: Uint8Array }[]; xlsx?: Uint8Array; subject?: string; from?: string; extra?: { id: string; subject: string; date: string }[]; fetchImpl?: (url: string, o: any) => { code: number; body: string } } = {}) {
+function makeEnv(opts: { attachments?: { name: string; xlsx: Uint8Array }[]; xlsx?: Uint8Array; subject?: string; from?: string; extra?: { id: string; subject: string; date: string }[]; drive?: { id: string; name: string; date: string; xlsx?: Uint8Array }[]; noMail?: boolean; fetchImpl?: (url: string, o: any) => { code: number; body: string } } = {}) {
   const props = new Map<string, string>([['PRODUCT_SYNC_URL', 'https://x.supabase.co/functions/v1/product-sync'], ['PRODUCT_SYNC_SECRET', SECRET], ['STOCK_SYNC_SENDER', 'stock-sender@example.com']])
   const read: string[] = []
   const sent: { url: string; opts: any }[] = []
@@ -74,7 +74,10 @@ function makeEnv(opts: { attachments?: { name: string; xlsx: Uint8Array }[]; xls
   const msg = { getId: () => '18c0ffee0001abcd', getFrom: () => opts.from ?? 'Sender <Stock-Sender@example.com>', getSubject: () => opts.subject ?? 'LG261121庫存表', getDate: () => new Date('2026-11-21T12:30:00Z'), getAttachments: () => atts }
   const ctx: any = {
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props.get(k) ?? null, setProperty: (k: string, v: string) => void props.set(k, v) }) },
-    GmailApp: { search: () => [{ getMessages: () => [...(opts.extra ?? []).map((x) => ({ ...msg, getId: () => x.id, getSubject: () => x.subject, getDate: () => new Date(x.date), getAttachments: () => { read.push('attachment:' + x.id); return [att] } })), msg] }] },
+    DriveApp: opts.drive ? {
+      getFoldersByName: (n: string) => { let used = n !== 'LG庫存表補匯入'; return { hasNext: () => !used, next: () => { used = true; const fs = opts.drive!.map((d) => ({ getId: () => d.id, getName: () => d.name, isTrashed: () => false, getDateCreated: () => new Date(d.date), getBlob: () => { read.push('drive:' + d.id); return blob(d.name, d.xlsx ?? makeXlsx([MAIN, ORDERS])) } })); let i = 0; return { getFiles: () => ({ hasNext: () => i < fs.length, next: () => fs[i++] }) } } } },
+    } : undefined,
+    GmailApp: { search: () => opts.noMail ? [] : [{ getMessages: () => [...(opts.extra ?? []).map((x) => ({ ...msg, getId: () => x.id, getSubject: () => x.subject, getDate: () => new Date(x.date), getAttachments: () => { read.push('attachment:' + x.id); return [att] } })), msg] }] },
     Utilities: {
       // 和真正的 Apps Script 一樣：只接受 application/zip
       unzip: (b: { bytes: Uint8Array; type?: string }) => {
@@ -198,6 +201,35 @@ describe('StockSync.gs：解析每週庫存表', () => {
     expect(JSON.parse(props.get('STOCK_SYNC_DONE_IDS')!).sort()).toEqual(['18c0ffee0001abcd', 'older000001', 'older000002'])
     ctx.stockSyncNow()
     expect(sent.length).toBe(1)
+  })
+
+  it('信沒寄到：雲端資料夾裡比較新的庫存表會被採用，報表日期取自檔名', () => {
+    const { ctx, sent, read, props } = makeEnv({ drive: [{ id: 'FileA_12345', name: 'LG261128庫存表.xlsx', date: '2026-12-01T03:00:00Z' }, { id: 'FileB_12345', name: 'notes.txt', date: '2026-12-02T03:00:00Z' }] })
+    const r = ctx.stockSyncNow()
+    expect(r.found).toBe(2) // 信 1 封 + 資料夾 1 個 xlsx（txt 略過）
+    expect(r.latest).toBe('雲端硬碟：LG261128庫存表.xlsx')
+    expect(sent.length).toBe(1)
+    const p = JSON.parse(sent[0].opts.payload)
+    expect(p.report_date).toBe('2026-11-28')
+    expect(p.message_id).toBe('d_FileA_12345')
+    expect(read).toContain('drive:FileA_12345')
+    expect(JSON.parse(props.get('STOCK_SYNC_DONE_IDS')!).sort()).toEqual(['18c0ffee0001abcd', 'd_FileA_12345'])
+    ctx.stockSyncNow()
+    expect(sent.length).toBe(1)
+  })
+
+  it('雲端資料夾的檔案比信件舊 → 用信件，舊檔不解析', () => {
+    const { ctx, sent, read } = makeEnv({ drive: [{ id: 'FileOld_123', name: 'LG261114庫存表.xlsx', date: '2026-11-15T03:00:00Z' }] })
+    ctx.stockSyncNow()
+    expect(sent.length).toBe(1)
+    expect(JSON.parse(sent[0].opts.payload).report_date).toBe('2026-11-21')
+    expect(read).not.toContain('drive:FileOld_123')
+  })
+
+  it('完全沒有信，只有雲端資料夾也能匯入', () => {
+    const { ctx, sent } = makeEnv({ noMail: true, drive: [{ id: 'FileOnly_12', name: 'LG261212.xlsx', date: '2026-12-13T03:00:00Z' }] })
+    expect(ctx.stockSyncNow().results[0].code).toBe(200)
+    expect(JSON.parse(sent[0].opts.payload).report_date).toBe('2026-12-12')
   })
 
   it('信裡有好幾個 Excel（例如商品資料表）：找出真正的庫存表', () => {

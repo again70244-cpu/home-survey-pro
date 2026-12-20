@@ -163,6 +163,7 @@ async function grant(ctx, reportDate) {
     const c2 = await browser.newContext({ ...devices['Pixel 7'] }); await grant(c2, day(-10))
     const q = await c2.newPage(); await login(q); await q.goto(URL + '#/stock')
     check(await until(async () => (await q.getByTestId('stock-stale').count()) === 1), '顯示「已經 10 天沒有新的庫存表」提醒')
+    check(((await q.getByTestId('stock-stale').textContent()) ?? '').includes('LG庫存表補匯入'), '提醒告訴使用者把檔案放進雲端資料夾')
     await c2.close()
   }
 
