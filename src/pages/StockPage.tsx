@@ -83,7 +83,7 @@ export function StockPage() {
           <>
             {state === 'ready' && (
               <button type="button" onClick={() => nav('/stock/risk')} className="glass flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[14px] text-ink" data-testid="open-risk">
-                <span className="h-2 w-2 rounded-full bg-[#f87171]" aria-hidden />風險判斷
+                <span className="h-2 w-2 rounded-full bg-[#f87171]" aria-hidden />到貨判斷
               </button>
             )}
             <SettingsButton onClick={() => nav('/settings')} />

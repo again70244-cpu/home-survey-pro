@@ -13,7 +13,7 @@ import vm from 'node:vm'
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate'
 import pg from 'pg'
 import { handle, validatePayload } from '../../supabase/functions/risk-sync/handler.ts'
-import { cancelledList, computeAll, computeModel, delayList, delayedOrders, type RiskInput, type RiskModelData, type RiskSnapshot, type ShipFile } from '../../src/stock/riskCalc.ts'
+import { cancelledList, computeAll, computeModel, delayList, delayedOrders, approxQty, type RiskInput, type RiskModelData, type RiskSnapshot, type ShipFile } from '../../src/stock/riskCalc.ts'
 import { parseShipFile, fileDate } from '../../src/stock/shipFile.ts'
 import { openBook, toCsv, writeXlsx } from '../../src/lib/xlsx.ts'
 import { delayRows } from '../../src/stock/riskExport.ts'
@@ -522,5 +522,40 @@ describe('交期歷程：只算往後延', () => {
     expect(d.history.map((h) => h.date)).toEqual(['2026-12-08', '2026-12-15'])
     expect(d.postponed).toBe(1)
     expect(d.overdue).toBe(true)
+  })
+})
+
+describe('進倉／到貨判斷（白話版）', () => {
+  const ships = [
+    ship('2026-12-14', [{ shipNo: '1128769968', seq: '80', qty: 26, eta: '2026-12-18' }, { shipNo: '1130182612', seq: '100', qty: 61, eta: '2026-12-18' }]),
+    ship('2026-12-17', [{ shipNo: '1128769968', seq: '80', qty: 26, eta: '2026-12-21' }, { shipNo: '1130182612', seq: '100', qty: 61, eta: '2026-12-21' }]),
+  ]
+  it('SD250HB：還沒進倉、紅燈（卡住、改期 2 次、可能拿到的比缺的少）；表上 102、實際 30 多台', () => {
+    const r = computeModel(HB, { ...hbScenario(ships), today: '2026-12-19' })
+    expect(r.stage).toBe('sea')
+    expect(r.overall).toBe('red')
+    expect(r.why).toEqual(['貨卡在海上', '到貨日改了 2 次', '可能拿到的比缺的少'])
+    expect(r.plan).toBe(102)
+    expect(r.likely).toBe(33)
+    expect(approxQty(r.likely)).toBe('30 多台')
+    expect(r.eta).toBe('2026-12-21')
+    expect(r.etaMayDelay).toBe(true)
+    expect(r.notes).toContain('11/28 到 12/12，貨一直在海上沒進倉（全台 288 台 → 210 台）')
+    expect(r.notes).toContain('到貨日已經改了 2 次：12/15 → 12/18 → 12/21，還沒約定到貨日')
+    expect(r.notes).toContain('現在下新單，最快 1/6 才能出貨（11/28 時是 12/12）')
+  })
+  it('SD250HW：已進倉（全台可用 145 台）、綠燈，和 HB 分開算', () => {
+    const r = computeModel(HW, hbScenario())
+    expect(r.stage).toBe('warehouse')
+    expect(r.avail).toBe(145)
+    expect(r.overall).toBe('green')
+  })
+  it('沒有上次資料：不打折（實際可能拿到＝表上的量）', () => {
+    const r = computeModel(HB, { ...hbScenario(), prev: null })
+    expect(r.accuracy).toBeNull()
+    expect(r.likely).toBe(r.plan)
+  })
+  it('約略台數：不出現小數或百分比', () => {
+    expect([0, 7, 15, 33, 40, 128].map(approxQty)).toEqual(['可能拿不到', '不到 10 台', '10 多台', '30 多台', '40 台左右', '120 多台'])
   })
 })

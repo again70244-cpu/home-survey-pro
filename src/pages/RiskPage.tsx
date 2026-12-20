@@ -1,6 +1,7 @@
 /**
- * 型號到貨風險：清單
- * 預設只列出這個通路有缺貨的型號（可切到全部），依風險排序；上方概況圖；匯出與上傳收在「工具」
+ * 型號進倉／到貨判斷：清單
+ * 每個型號一行：燈號、型號、一句狀態（全台數字）、預計到貨日；紅燈排最前面
+ * 預設只列出這個通路有缺貨的型號（可切到全部）、可只看紅燈；匯出與上傳收在「工具」
  * 資料：每週 LG 庫存表（雲端自動同步）＋ 選填的集雅社出貨狀況（只在這台裝置）
  */
 import { useMemo, useRef, useState } from 'react'
@@ -8,18 +9,21 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useUserId } from '../auth/AuthProvider'
 import { Icon, IconButton, PageTitle, StickySearch, TopBar } from '../components/ui'
 import { download } from '../components/RiskParts'
-import { StatusChip } from '../components/StockCharts'
 import { refreshRisk, removeShipFile, saveShipFile, todayTw, useRisk, useRiskPhase, useShipFiles } from '../stock/risk'
-import { cancelledList, computeAll, delayList, DEFAULT_CHANNEL, LIGHT_TITLES, listChannels, md, type LightKey, type ModelRisk, type RiskInput } from '../stock/riskCalc'
+import { cancelledList, computeAll, delayList, DEFAULT_CHANNEL, listChannels, md, type ModelRisk, type RiskInput } from '../stock/riskCalc'
 import { cancelledRows, delayRows } from '../stock/riskExport'
 import { parseShipFile } from '../stock/shipFile'
 import { toCsv, writeXlsx } from '../lib/xlsx'
 
 const PAGE = 60
-/** 列表上警示的排列順序：越影響客人拿到貨的越前面 */
-const ORDER: LightKey[] = ['delay', 'stuck', 'forecast', 'gap', 'slower', 'grab']
-const redKeys = (r: ModelRisk) => ORDER.filter((k) => r.lights.some((l) => l.key === k && l.level === 'red'))
-const yellowKeys = (r: ModelRisk) => ORDER.filter((k) => r.lights.some((l) => l.key === k && l.level === 'yellow'))
+const LIGHT_WORD = { red: '紅燈', yellow: '黃燈', green: '綠燈' }
+const DOT = { red: 'bg-[#f87171] shadow-[0_0_8px_rgb(248_113_113/0.6)]', yellow: 'bg-[#f5b04a]', green: 'bg-[#4ade80]/80' }
+/** 清單的一句狀態（數字都是全台） */
+export function statusLine(r: ModelRisk): string {
+  if (r.stage === 'warehouse') return `LG 倉庫有 ${r.avail} 台，已進倉`
+  if (r.stage === 'sea') return `海上 ${r.sea} 台，還沒進倉`
+  return r.po ? `還沒出廠，已下單 ${r.po} 台` : '還沒出廠'
+}
 
 export function RiskPage() {
   const userId = useUserId()
@@ -31,7 +35,7 @@ export function RiskPage() {
   const ships = useShipFiles(userId)
   const [q, setQ] = useState('')
   const [showAll, setShowAll] = useState(false)
-  const [issue, setIssue] = useState<LightKey | null>(null)
+  const [redOnly, setRedOnly] = useState(false)
   const [limit, setLimit] = useState(PAGE)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -45,12 +49,10 @@ export function RiskPage() {
   const key = q.trim().toUpperCase()
   const shortList = useMemo(() => all.filter((r) => r.short > 0), [all])
   const base = showAll ? all : shortList
-  const list = useMemo(() => base.filter((r) => (!key || r.model.toUpperCase().includes(key)) && (!issue || redKeys(r).includes(issue))), [base, key, issue])
+  const list = useMemo(() => base.filter((r) => (!key || r.model.toUpperCase().includes(key)) && (!redOnly || r.overall === 'red')), [base, key, redOnly])
   const shortQty = shortList.reduce((s, r) => s + r.short, 0)
-  // 概況圖：有缺貨的型號裡，各種紅燈各有幾款
-  const issueRows = useMemo(() => ORDER.map((k) => ({ key: k, label: LIGHT_TITLES[k], value: base.filter((r) => redKeys(r).includes(k)).length }))
-    .filter((x) => x.value > 0).sort((a, b) => b.value - a.value), [base])
-  const issueMax = Math.max(1, ...issueRows.map((x) => x.value))
+  // 概況：紅黃綠各幾款
+  const counts = useMemo(() => ({ red: base.filter((r) => r.overall === 'red').length, yellow: base.filter((r) => r.overall === 'yellow').length, green: base.filter((r) => r.overall === 'green').length }), [base])
   const latestShip = ships.length ? [...ships].sort((a, b) => b.date.localeCompare(a.date))[0] : null
   const shipUsed = !!latestShip && !!data?.cur && latestShip.date > data.cur.reportDate && channel === DEFAULT_CHANNEL
   const delays = useMemo(() => (input ? delayList(input) : []), [input])
@@ -90,7 +92,7 @@ export function RiskPage() {
       />
       <main className="mx-auto max-w-2xl px-6">
         <PageTitle
-          title="到貨風險"
+          title="進倉／到貨判斷"
           meta={data?.cur ? (
             <>
               <span data-testid="risk-source">{md(data.cur.reportDate)} 庫存表{data.prev ? `・比對 ${md(data.prev.reportDate)}` : '・還沒有上一期'}{shipUsed ? `・缺貨用 ${md(latestShip!.date)} 出貨狀況` : ''}</span>
@@ -124,59 +126,50 @@ export function RiskPage() {
               </div>
             </div>
 
-            {/* 概況：缺幾款、幾台；最常見的問題 */}
+            <button type="button" aria-pressed={redOnly} onClick={() => { setRedOnly((v) => !v); setLimit(PAGE) }}
+              className={`mt-2 h-10 rounded-full px-4 text-[14px] transition-colors duration-300 ${redOnly ? 'border border-[#f87171]/60 bg-[#f87171]/20 text-[#fecaca]' : 'glass text-ink'}`}>
+              只看紅燈 {counts.red}
+            </button>
+
+            {/* 概況：缺幾款；紅黃綠各幾款（長條） */}
             <section className="glass-card mt-3 p-4" data-testid="risk-overview">
               <p className="text-[16px] leading-relaxed text-ink" data-testid="risk-summary">
-                {shortList.length ? <>{channel}有 <b className="font-normal text-[#fca5a5]">{shortList.length}</b> 款缺貨，共 {shortQty} 台</> : `${channel}目前沒有缺貨`}
+                {shortList.length ? <>{channel}有 {shortList.length} 款缺貨，共 {shortQty} 台</> : `${channel}目前沒有缺貨`}
               </p>
-              {issueRows.length > 0 && (
-                <>
-                  <p className="mt-3 text-[13px] text-sub">最常見的紅燈（款數，點一下只看這一種）</p>
-                  <ul className="mt-1.5 space-y-0.5" aria-label="最常見的問題" data-testid="chart-issues">
-                    {issueRows.map((x) => (
-                      <li key={x.key}>
-                        <button type="button" aria-pressed={issue === x.key} onClick={() => { setIssue(issue === x.key ? null : x.key); setLimit(PAGE) }} data-bar={x.key} data-value={x.value}
-                          className={`grid w-full grid-cols-[5.5em_1fr_2.5em] items-center gap-2 rounded-lg px-1.5 py-1.5 text-left text-[14px] ${issue === x.key ? 'bg-white/10' : issue ? 'opacity-50' : ''}`}>
-                          <span className="text-ink/85">{x.label}</span>
-                          <span className="h-2.5 rounded-[4px] bg-white/[0.05]"><span className="block h-full rounded-[4px] bg-[#f87171]/75" style={{ width: `${Math.max(3, (x.value / issueMax) * 100)}%` }} /></span>
-                          <span className="text-right tabular-nums text-ink">{x.value}</span>
-                        </button>
-                      </li>
+              {base.length > 0 && (
+                <figure className="mt-3" aria-label="紅黃綠燈各幾款" data-testid="chart-lights">
+                  <div className="flex h-3 gap-[2px] overflow-hidden rounded-[4px]">
+                    {(['red', 'yellow', 'green'] as const).map((k) => counts[k] > 0 && <span key={k} className={DOT[k].split(' ')[0]} style={{ width: `${(counts[k] / base.length) * 100}%` }} data-bar={k} data-value={counts[k]} />)}
+                  </div>
+                  <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px] text-ink/85">
+                    {(['red', 'yellow', 'green'] as const).map((k) => (
+                      <span key={k} className="inline-flex items-center gap-1.5"><span className={`inline-block h-2.5 w-2.5 rounded-full ${DOT[k]}`} aria-hidden />{LIGHT_WORD[k]} {counts[k]} 款</span>
                     ))}
-                  </ul>
-                  {issue && <button type="button" onClick={() => setIssue(null)} className="mt-1 text-[13px] text-accent">顯示全部問題</button>}
-                </>
+                  </figcaption>
+                </figure>
               )}
             </section>
 
             <ul className="mt-4 divide-y divide-white/[0.07] overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03]" aria-label="風險型號">
-              {list.slice(0, limit).map((r) => {
-                const rk = redKeys(r), yk = yellowKeys(r)
-                const keys = rk.length ? rk : yk
-                return (
-                  <li key={r.model}>
-                    <button type="button" onClick={() => nav(`/stock/risk/${encodeURIComponent(r.model)}${channel === DEFAULT_CHANNEL ? '' : `?ch=${encodeURIComponent(channel)}`}`)}
-                      className="relative flex w-full items-center gap-3 py-3 pl-5 pr-3 text-left active:bg-white/[0.05]" data-model={r.model} data-reds={rk.join(',')}>
-                      <span className={`absolute inset-y-3 left-0 w-1 rounded-r ${rk.length ? 'bg-[#f87171]' : yk.length ? 'bg-[#f5b04a]' : 'bg-transparent'}`} aria-hidden />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-[17px] text-ink">{r.model}</span>
-                          <StatusChip status={r.status} />
-                        </div>
-                        <div className={`mt-0.5 truncate text-[13px] ${rk.length ? 'text-[#fca5a5]' : 'text-sub'}`}>
-                          {keys.length ? <>{rk.length ? `${rk.length} 個紅燈：` : `${yk.length} 個黃燈：`}{keys.slice(0, 2).map((k) => LIGHT_TITLES[k]).join('、')}{keys.length > 2 ? ` 等` : ''}</> : '沒有警示'}
-                        </div>
-                      </div>
-                      <div className="shrink-0 text-right">
-                        <div className={`text-[20px] font-light tabular-nums leading-none ${r.short > 0 ? 'text-ink' : 'text-sub'}`}>{r.short > 0 ? r.short : '–'}</div>
-                        <div className="mt-1 text-[11px] text-sub">{r.short > 0 ? '缺貨台數' : '不缺'}</div>
-                      </div>
-                      <span className="text-sub" aria-hidden>{Icon.chevron}</span>
-                    </button>
-                  </li>
-                )
-              })}
-              {!list.length && <li className="px-4 py-8 text-center text-[15px] text-sub">{key ? `找不到符合的型號${showAll ? '' : '（目前只列出有缺貨的，可切到「全部」）'}` : showAll ? '目前沒有需要注意的型號' : '目前沒有缺貨的型號'}</li>}
+              {list.slice(0, limit).map((r) => (
+                <li key={r.model}>
+                  <button type="button" onClick={() => nav(`/stock/risk/${encodeURIComponent(r.model)}${channel === DEFAULT_CHANNEL ? '' : `?ch=${encodeURIComponent(channel)}`}`)}
+                    className="flex w-full items-center gap-3 px-4 py-3 text-left active:bg-white/[0.05]" data-model={r.model} data-level={r.overall}>
+                    <span className={`h-3 w-3 shrink-0 rounded-full ${DOT[r.overall]}`} aria-hidden />
+                    <span className="sr-only">{LIGHT_WORD[r.overall]}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[17px] text-ink">{r.model}</div>
+                      <div className="mt-0.5 truncate text-[13px] text-sub">{statusLine(r)}</div>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <div className="text-[11px] text-sub">預計到貨</div>
+                      <div className="text-[16px] tabular-nums text-ink">{r.eta ? md(r.eta) : '–'}</div>
+                    </div>
+                    <span className="text-sub" aria-hidden>{Icon.chevron}</span>
+                  </button>
+                </li>
+              ))}
+              {!list.length && <li className="px-4 py-8 text-center text-[15px] text-sub">{key ? `找不到符合的型號${showAll ? '' : '（目前只列出有缺貨的，可切到「全部」）'}` : redOnly ? '目前沒有紅燈的型號' : showAll ? '目前沒有需要注意的型號' : '目前沒有缺貨的型號'}</li>}
             </ul>
             {list.length > limit && (
               <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="glass mt-3 h-11 w-full rounded-full text-[14px] text-ink">再顯示 {Math.min(PAGE, list.length - limit)} 款（共 {list.length} 款）</button>

@@ -1,16 +1,57 @@
 /**
- * 型號到貨風險：單一型號詳細
- * 一句話結論 → 亮燈的警示 → 圖表（缺多少／會到多少、搶貨、交期）→ 其他數字收在「看詳細」
+ * 型號進倉／到貨判斷：單一型號
+ * 由上往下：型號・通路 → 答案框（已進倉／還沒進倉／還沒出廠＋最快到貨日）→ 流程（海上 → LG 倉庫 → 集雅社）
+ * → 兩格數字（表上說會拿到 vs 實際可能拿到）→ 補充（灰色小字）→ 訂單明細（收起來）
+ * 用語：不用「期」、百分比、英文欄名；數字標明「全台」或通路名稱
  */
 import { useMemo } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useUserId } from '../auth/AuthProvider'
-import { Icon, IconButton, PageTitle, TopBar } from '../components/ui'
-import { Dot, LightRow, Stat } from '../components/RiskParts'
-import { CompareBars, DelayTimeline, GrabBars, SignalTiles, type BarRow } from '../components/RiskCharts'
-import { StatusChip } from '../components/StockCharts'
+import { Icon, IconButton, TopBar } from '../components/ui'
 import { todayTw, useRisk, useShipFiles } from '../stock/risk'
-import { computeModel, DEFAULT_CHANNEL, md } from '../stock/riskCalc'
+import { approxQty, computeModel, DEFAULT_CHANNEL, md, STAGE_TEXT, type ModelRisk, type Stage } from '../stock/riskCalc'
+
+const BOX = {
+  red: 'border-[#f87171]/50 bg-[#f87171]/[0.12]',
+  yellow: 'border-[#f5b04a]/50 bg-[#f5b04a]/[0.10]',
+  green: 'border-[#4ade80]/45 bg-[#4ade80]/[0.09]',
+}
+const LIGHT_WORD = { red: '紅燈', yellow: '黃燈', green: '綠燈' }
+
+/** 答案框的小字：最快到貨日（有延過才加「可能再延」） */
+function etaText(r: ModelRisk, today: string): string {
+  if (!r.eta) return r.short > 0 ? '還沒有預計到貨日' : `${r.channel}目前沒有等貨的訂單`
+  if (r.eta < today) return `原訂 ${md(r.eta)} 到，已經過了${r.etaMayDelay ? '，可能再延' : ''}`
+  return `最快 ${md(r.eta)}${r.etaMayDelay ? '，可能再延' : ''}`
+}
+
+/** 流程：海上 → LG 倉庫 → 集雅社，目前所在站上色 */
+function Flow({ r }: { r: ModelRisk }) {
+  const at: Stage | 'store' = r.stage === 'warehouse' && r.short === 0 ? 'store' : r.stage
+  const steps: { key: Stage | 'store'; label: string }[] = [
+    { key: 'sea', label: '海上' }, { key: 'warehouse', label: 'LG 倉庫' }, { key: 'store', label: r.channel },
+  ]
+  const where =
+    r.stage === 'warehouse' ? `貨已經在 LG 倉庫（全台可用 ${r.avail} 台）`
+      : r.stage === 'sea' ? `貨現在在海上（全台共 ${r.sea} 台）`
+        : `還沒出廠${r.po ? `（全台已下單 ${r.po} 台）` : ''}`
+  return (
+    <section className="mt-4" aria-label="貨在哪裡" data-testid="risk-flow" data-stage={r.stage}>
+      <ol className="flex items-center gap-1.5">
+        {steps.map((s, i) => (
+          <li key={s.key} className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span
+              className={`flex h-10 min-w-0 flex-1 items-center justify-center truncate rounded-full border px-2 text-[14px] ${at === s.key ? 'border-accent/70 bg-accent/20 text-ink' : 'border-white/10 text-sub'}`}
+              aria-current={at === s.key ? 'step' : undefined}
+            >{s.label}</span>
+            {i < steps.length - 1 && <span className="shrink-0 text-sub" aria-hidden>→</span>}
+          </li>
+        ))}
+      </ol>
+      <p className="mt-2 text-[14px] text-ink/80">{where}</p>
+    </section>
+  )
+}
 
 export function RiskModelPage() {
   const { model = '' } = useParams()
@@ -20,144 +61,99 @@ export function RiskModelPage() {
   const nav = useNavigate()
   const { state, data } = useRisk(userId)
   const ships = useShipFiles(userId)
+  const today = todayTw()
   const exists = !!data?.cur?.models.some((m) => m.model === model)
   const r = useMemo(
-    () => (data?.cur && exists ? computeModel(model, { cur: data.cur, prev: data.prev, orders: data.orders, ships, channel, today: todayTw() }) : null),
-    [data, ships, channel, model, exists],
+    () => (data?.cur && exists ? computeModel(model, { cur: data.cur, prev: data.prev, orders: data.orders, ships, channel, today }) : null),
+    [data, ships, channel, model, exists, today],
   )
   const isJys = channel === DEFAULT_CHANNEL
-  const today = todayTw()
-  const grab = r?.lights.find((l) => l.key === 'grab')
-  const hard = (r?.delayed ?? []).filter((o) => o.postponed >= 1 || o.overdue)
-  const worst = hard[0]
-  // 圖表資料：缺多少（灰）vs 會到多少（青）
-  const supplyRows: BarRow[] = []
-  let gapText = ''
-  if (r) {
-    const plan = r.weeks.reduce((s, w) => s + w.qty, 0)
-    const likely = r.accuracy ? r.weeks.reduce((s, w) => s + (w.adjusted ?? 0), 0) : null
-    if (r.short > 0) supplyRows.push({ label: `${channel}缺貨`, value: r.short, kind: 'need', hint: r.pending > 0 ? `另 ${r.pending} 台已配貨待出貨` : undefined })
-    if (isJys && plan > 0) {
-      supplyRows.push({ label: '庫存表說會分到', value: plan, kind: 'plan', hint: r.weeks.filter((w) => w.qty > 0).map((w) => `${md(w.date)} 那週 ${w.qty}`).join('・') })
-      if (likely !== null) supplyRows.push({ label: '實際可能到', value: likely, kind: 'likely', hint: `照過去達成率 ${Math.round(r.accuracy!.rate * 100)}% 估算` })
-      const expect = likely ?? plan
-      if (r.short > expect) gapText = `照這樣算，還差約 ${r.short - expect} 台。`
-    } else if (!isJys && r.short > 0) {
-      supplyRows.push({ label: 'LG 可用庫存', value: r.avail ?? 0, kind: 'likely' }, { label: '海運中', value: r.sea ?? 0, kind: 'plan', hint: '所有通路共用' })
-    } else if (isJys && r.short > 0) gapText = '庫存表還沒有排到集雅社的貨。'
-    if (supplyRows.length === 1 && !gapText) supplyRows.length = 0
+
+  // 「實際可能拿到」的原因
+  let reason = ''
+  if (r && isJys && r.plan > 0) {
+    if (!r.accuracy) reason = '沒有上次資料可參考，先照表上的數字'
+    else if (r.likely < r.plan) reason = `因為上次表上說 ${r.accuracy.predicted} 台，實際只來 ${r.accuracy.actual} 台`
+    else reason = `上次表上說 ${r.accuracy.predicted} 台，實際來了 ${r.accuracy.actual} 台，表上的數字可信`
   }
 
   return (
     <div className="min-h-dvh pb-16">
-      <TopBar left={<IconButton label="返回到貨風險" onClick={() => (window.history.length > 1 ? nav(-1) : nav('/stock/risk'))}>{Icon.back}到貨風險</IconButton>} />
+      <TopBar left={<IconButton label="返回到貨判斷" onClick={() => (window.history.length > 1 ? nav(-1) : nav('/stock/risk'))}>{Icon.back}到貨判斷</IconButton>} />
       <main className="mx-auto max-w-2xl px-6">
-        <PageTitle
-          eyebrow={channel}
-          title={model}
-          meta={r ? <><StatusChip status={r.status} /><span>{md(data!.cur!.reportDate)} 庫存表</span></> : undefined}
-        />
+        <p className="mt-1 text-[14px] text-sub">{model}・{channel}</p>
+        <h1 className="sr-only">{model}</h1>
         {state === 'loading' && <p className="py-10 text-center text-sub">載入中…</p>}
-        {state === 'denied' && <p className="glass-card p-5 text-[15px] text-ink/80">這個帳號沒有到貨資料的查看權限。</p>}
-        {state === 'ready' && !r && <p className="glass-card p-5 text-[15px] text-ink/80" data-testid="risk-model-missing">最新的 LG 庫存表裡沒有 {model}。</p>}
+        {state === 'denied' && <p className="glass-card mt-3 p-5 text-[15px] text-ink/80">這個帳號沒有到貨資料的查看權限。</p>}
+        {state === 'ready' && !r && <p className="glass-card mt-3 p-5 text-[15px] text-ink/80" data-testid="risk-model-missing">最新的 LG 庫存表裡沒有 {model}。</p>}
         {r && (
           <>
-            {/* 1. 一句話結論 */}
-            <div className={`rounded-3xl border p-5 ${r.reds ? 'border-[#f87171]/40 bg-[#f87171]/[0.06]' : r.yellows ? 'border-[#f5b04a]/40 bg-[#f5b04a]/[0.05]' : 'border-white/10 bg-white/[0.04]'}`}>
-              <div className="flex items-center gap-2 text-[13px] text-sub">
-                <Dot level={r.reds ? 'red' : r.yellows ? 'yellow' : 'green'} />
-                {r.reds ? `到貨有風險・${r.reds} 個紅燈` : r.yellows ? `需要留意・${r.yellows} 個黃燈` : '目前沒有警示'}
-              </div>
-              <p className="mt-2 text-[18px] leading-relaxed text-ink" data-testid="risk-headline">{r.headline}</p>
-            </div>
+            {/* 答案框：只看這裡就懂 */}
+            <section className={`mt-3 rounded-3xl border px-5 py-5 ${BOX[r.overall]}`} data-testid="risk-answer" data-level={r.overall}>
+              <p className="text-[30px] font-light leading-tight text-ink">{STAGE_TEXT[r.stage]}</p>
+              <p className="mt-1.5 text-[16px] text-ink/85" data-testid="risk-eta">{etaText(r, today)}</p>
+              <p className="mt-3 text-[13px] text-ink/70"><span className="sr-only">{LIGHT_WORD[r.overall]}：</span>{r.why.join('・')}</p>
+            </section>
 
-            {/* 2. 只列出亮燈的警示 */}
-            <div className="mt-3"><SignalTiles lights={r.lights} /></div>
+            <Flow r={r} />
 
-            {/* 3. 圖：缺多少 vs 會到多少 */}
-            {supplyRows.length > 0 && (
-              <section className="glass-card mt-6 p-4">
-                <h2 className="text-[16px] text-ink">缺多少、會到多少</h2>
-                <div className="mt-3"><CompareBars rows={supplyRows} label="缺貨與到貨比較" testId="chart-supply" /></div>
-                {gapText && <p className="mt-3 text-[14px] text-[#fca5a5]">{gapText}</p>}
-              </section>
-            )}
-
-            {/* 4. 圖：各通路搶貨 */}
-            {(grab?.level === 'red' || grab?.level === 'yellow') && (
-              <section className="glass-card mt-3 p-4">
-                <h2 className="text-[16px] text-ink">各通路搶同一批貨</h2>
-                <div className="mt-3"><GrabBars need={r.allocTotal} have={r.supply} by={r.allocBy} /></div>
-              </section>
-            )}
-
-            {/* 5. 圖：交期一路往後延 */}
-            {worst && (
-              <section className="glass-card mt-3 p-4">
-                <h2 className="text-[16px] text-ink">交期一直往後延{hard.length > 1 ? `（共 ${hard.length} 張，${hard.reduce((s, o) => s + o.qty, 0)} 台）` : ''}</h2>
-                <p className="mt-0.5 text-[13px] text-sub">延最多次的一張：</p>
-                <div className="mt-2"><DelayTimeline order={worst} today={today} /></div>
-              </section>
-            )}
-
-            {/* 6. 其他數字：收起來，需要時再看 */}
-            <details className="group mt-6 rounded-2xl border border-white/10 bg-white/[0.02]" data-testid="risk-more">
-              <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 text-[15px] text-ink/85">
-                看詳細數字與訂單
-                <span className="text-sub transition group-open:rotate-180" aria-hidden>⌄</span>
-              </summary>
-              <div className="border-t border-white/10 px-4 pb-5 pt-4">
-                <p className="text-[14px] leading-relaxed text-ink/80" data-testid="risk-text">{r.text}</p>
-                <p className="mt-2 text-[12px] text-sub">{md(data!.cur!.reportDate)} 庫存表{data!.prev ? `，與 ${md(data!.prev.reportDate)} 那期比較` : ''}・缺貨來源：{r.shortSource}</p>
-
-                <div className="mt-4 grid grid-cols-2 gap-2">
-                  <Stat label={`${channel}缺貨`} value={r.short} hint={r.pending > 0 ? `另 ${r.pending} 台待出貨` : undefined} testId="stat-short" />
-                  <Stat label="LG 可用庫存" value={r.avail} testId="stat-avail" />
-                  <Stat label="海運中" value={r.sea} testId="stat-sea" />
-                  <Stat label="各通路分配合計" value={r.allocTotal} testId="stat-alloc" />
-                  {isJys && r.jys && <Stat label="客訂缺口" value={r.jys.gap} testId="stat-gap" hint={`逾期 ${r.jys.overdue}＋本月 ${r.jys.month}−備貨 ${r.jys.stock}−在途 ${r.jys.transit}`} />}
-                  <Stat label="新下單可出貨" value={md(r.nextShip) || null} unit="" hint={r.prevNextShip ? `${md(r.prevDate)} 那期 ${md(r.prevNextShip)}` : undefined} />
-                </div>
-
-                {isJys && r.weeks.some((w) => w.qty > 0) && (
-                  <div className="mt-4 overflow-hidden rounded-xl border border-white/10" data-testid="risk-weeks">
-                    <table className="w-full text-[14px] tabular-nums">
-                      <thead className="bg-white/[0.04] text-[12px] text-sub">
-                        <tr><th className="px-3 py-2 text-left font-normal">到店週</th><th className="px-3 py-2 text-right font-normal">庫存表說</th><th className="px-3 py-2 text-right font-normal">實際可能</th></tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/[0.06]">
-                        {r.weeks.filter((w) => w.qty > 0).map((w) => (
-                          <tr key={w.date}><td className="px-3 py-2 text-ink">{md(w.date)}</td><td className="px-3 py-2 text-right text-ink">{w.qty}</td><td className="px-3 py-2 text-right text-ink/80">{w.adjusted ?? '–'}</td></tr>
-                        ))}
-                      </tbody>
-                    </table>
+            {/* 兩格數字 */}
+            {isJys && r.plan > 0 ? (
+              <section className="mt-5" aria-label="集雅社會拿到多少">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3.5" data-testid="card-plan">
+                    <div className="text-[13px] text-sub">表上說集雅社會拿到</div>
+                    <div className="mt-1 text-[26px] font-light tabular-nums text-ink">{r.plan}<span className="ml-1 text-[14px] text-sub">台</span></div>
                   </div>
-                )}
+                  <div className={`rounded-2xl border px-4 py-3.5 ${r.likely < r.short ? 'border-[#f87171]/40 bg-[#f87171]/[0.07]' : 'border-white/10 bg-white/[0.04]'}`} data-testid="card-likely">
+                    <div className="text-[13px] text-sub">實際可能拿到</div>
+                    <div className="mt-1 text-[26px] font-light text-ink">{r.accuracy ? approxQty(r.likely) : `${r.likely} 台`}</div>
+                  </div>
+                </div>
+                {reason && <p className="mt-2 text-[14px] text-ink/75" data-testid="card-reason">{reason}</p>}
+                {r.short > 0 && <p className="mt-1 text-[14px] text-ink/75">集雅社還缺 {r.short} 台{r.likely < r.short ? '，可能不夠' : ''}</p>}
+              </section>
+            ) : (
+              <section className="mt-5 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3.5" data-testid="card-short">
+                <div className="text-[13px] text-sub">{channel}還缺</div>
+                <div className="mt-1 text-[26px] font-light tabular-nums text-ink">{r.short}<span className="ml-1 text-[14px] text-sub">台</span></div>
+                {isJys && r.short > 0 && <p className="mt-1 text-[13px] text-sub">表上還沒排到集雅社的貨</p>}
+              </section>
+            )}
 
-                <ul className="mt-4 divide-y divide-white/[0.07]" aria-label="警示說明">
-                  {r.lights.map((l) => <LightRow key={l.key} light={l} />)}
+            {/* 補充 */}
+            {r.notes.length > 0 && (
+              <section className="mt-6" aria-label="補充">
+                <h2 className="text-[13px] text-sub">補充</h2>
+                <ul className="mt-1.5 space-y-1.5 text-[14px] leading-relaxed text-sub" data-testid="risk-notes">
+                  {r.notes.map((n) => <li key={n} className="flex gap-2"><span aria-hidden>·</span><span>{n}</span></li>)}
                 </ul>
+              </section>
+            )}
 
-                {r.delayed.length > 0 && (
-                  <>
-                    <h3 className="mt-4 text-[14px] text-sub">未出貨訂單（{r.delayed.length} 張）</h3>
-                    <ul className="mt-2 divide-y divide-white/[0.06]" data-testid="risk-orders">
-                      {r.delayed.map((o) => (
-                        <li key={o.key} className="py-2.5">
-                          <div className="flex items-baseline justify-between gap-3 text-[14px]">
-                            <span className="tabular-nums text-ink/90">{o.key}</span>
-                            <span className="text-ink">{o.qty} 台</span>
-                          </div>
-                          <div className="mt-0.5 text-[13px] text-sub">
-                            預計 {o.history.map((h) => md(h.date)).join(' → ') || '未定'}{o.postponed ? `・延 ${o.postponed} 次` : ''}{o.appointment ? `・約定 ${md(o.appointment)}` : '・無約定日'}
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-              </div>
-            </details>
+            {/* 訂單明細：需要時再看 */}
+            {r.delayed.length > 0 && (
+              <details className="group mt-6 rounded-2xl border border-white/10 bg-white/[0.02]">
+                <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between px-4 text-[15px] text-ink/85">
+                  {channel}還沒到貨的訂單（{r.delayed.length} 張）
+                  <span className="text-sub transition group-open:rotate-180" aria-hidden>⌄</span>
+                </summary>
+                <ul className="divide-y divide-white/[0.06] border-t border-white/10 px-4" data-testid="risk-orders">
+                  {r.delayed.map((o) => (
+                    <li key={o.key} className="py-2.5">
+                      <div className="flex items-baseline justify-between gap-3 text-[14px]">
+                        <span className="tabular-nums text-ink/90">訂單 {o.key}</span>
+                        <span className="text-ink">{o.qty} 台</span>
+                      </div>
+                      <div className="mt-0.5 text-[13px] text-sub">
+                        預計到貨 {o.history.map((h) => md(h.date)).join(' → ') || '還沒有日期'}{o.postponed ? `（改過 ${o.postponed} 次）` : ''}・{o.appointment ? `約定 ${md(o.appointment)}` : '還沒約定到貨日'}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            <p className="mt-6 text-[12px] text-sub">資料：{md(data!.cur!.reportDate)} LG 庫存表{data!.prev ? `，和 ${md(data!.prev.reportDate)} 的比較` : '（沒有上次資料可參考）'}{r.shortSource.includes('出貨狀況') ? `；缺貨用 ${r.shortSource}` : ''}</p>
           </>
         )}
       </main>

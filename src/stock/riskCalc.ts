@@ -47,6 +47,8 @@ export const isCancelled = (r: { orderNo: string }) => /^\s*(取消|延期過久
 
 // ---- 結果 --------------------------------------------------------------------
 export type Level = 'red' | 'yellow' | 'green' | 'na'
+export type Stage = 'warehouse' | 'sea' | 'factory'
+export const STAGE_TEXT: Record<Stage, string> = { warehouse: '已進倉', sea: '還沒進倉', factory: '還沒出廠' }
 export type LightKey = 'stuck' | 'forecast' | 'grab' | 'delay' | 'gap' | 'slower'
 export interface Light {
   key: LightKey; level: Level; title: string; detail: string
@@ -85,6 +87,23 @@ export interface ModelRisk {
   prevW1: number | null
   /** 一句話結論 */
   headline: string
+  // ---- 進倉／到貨判斷（給使用者看的白話版） ----
+  /** 進倉狀態：已進倉（LG 有可用庫存）／還在海上／還沒出廠 */
+  stage: Stage
+  /** 總燈號：紅 > 黃 > 綠 */
+  overall: Exclude<Level, 'na'>
+  /** 為什麼是這個燈（白話，一條一句） */
+  why: string[]
+  /** 這個通路未出貨訂單最快的預計到貨日（今天以後最早的；都過了就是最晚的那天） */
+  eta: string | null
+  /** 有延過 → 可能再延 */
+  etaMayDelay: boolean
+  /** 表上說會拿到（集雅社，各週合計） */
+  plan: number
+  /** 實際可能拿到（沒有上次資料就等於 plan） */
+  likely: number
+  /** 補充（灰色小字） */
+  notes: string[]
   lights: Light[]
   reds: number; yellows: number
   delayed: DelayedOrder[]
@@ -97,6 +116,13 @@ const t = (iso: string) => Date.parse(iso + 'T00:00:00Z')
 export const md = (iso: string | null | undefined) => (iso ? `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}` : '')
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
 const pct = (x: number) => `${Math.round(x * 100)}%`
+/** 約略台數：33 → 30 多台、8 → 不到 10 台；不出現小數或百分比 */
+export function approxQty(n: number): string {
+  if (n <= 0) return '可能拿不到'
+  if (n < 10) return '不到 10 台'
+  if (n % 10 === 0) return `${n} 台左右`
+  return `${Math.floor(n / 10) * 10} 多台`
+}
 const CN_MONTH = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
 
 /** 集雅社「本月受訂」：欄名有「本月」優先，否則找與快照同月份的「十二月受訂量」，都沒有取第一個月份欄 */
@@ -298,6 +324,46 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   else if (!isJys && short > 0) parts.push(`LG 可用＋海運共 ${supply} 台，各通路要 ${allocTotal} 台`)
   const headline = parts.join('，') + '。'
 
+  // ---- 進倉／到貨判斷 ----
+  const stage: Stage = (avail ?? 0) > 0 ? 'warehouse' : (sea ?? 0) > 0 ? 'sea' : 'factory'
+  const prevSea = p?.inv?.sea ?? 0
+  // 卡住：兩期都在海上（本期還沒進倉）、海運中減少不到 3 成
+  const stuck = stage === 'sea' && prevSea > 0 && (sea ?? 0) > 0 && (prevSea - (sea ?? 0)) / prevSea < 0.3
+  const plan = isJys ? nearQty : 0
+  // 過去到得比表上多時不加碼，最多就是表上的量
+  const likely = isJys ? Math.min(plan, nearAdj ?? plan) : 0
+  const maxPost = Math.max(0, ...delayed.map((o) => o.postponed))
+  const lastDates = delayed.map((o) => o.history[o.history.length - 1]?.date).filter((d): d is string => !!d).sort()
+  // 最快到貨日：各張單目前的預計到貨日中，今天以後最早的一天；都已經過了就用最晚的那天
+  const future = lastDates.filter((d) => d >= inp.today)
+  const eta = future.length ? future[0] : lastDates.length ? lastDates[lastDates.length - 1] : null
+  // 燈號：紅 > 黃 > 綠。已進倉（LG 倉庫有貨）時，到貨日改期只是排送貨，最多黃燈
+  const why: string[] = []
+  const inWh = stage === 'warehouse'
+  if (stuck) why.push('貨卡在海上')
+  if (!inWh && maxPost >= 2) why.push(`到貨日改了 ${maxPost} 次`)
+  if (!inWh && isJys && short > 0 && plan > 0 && likely < short) why.push('可能拿到的比缺的少')
+  if (!inWh && isJys && short > 0 && plan === 0) why.push('表上還沒排到集雅社')
+  let overall: ModelRisk['overall']
+  if (why.length) overall = 'red'
+  else if (stage === 'sea' || maxPost >= 1 || (stage === 'factory' && short > 0)) {
+    overall = 'yellow'
+    if (stage === 'sea') why.push(prev && p?.inv ? '還在海上，有在減少' : '還在海上')
+    if (maxPost >= 1) why.push(inWh ? `貨已進倉，但到貨日改過 ${maxPost} 次` : '到貨日改過 1 次')
+    if (stage === 'factory' && short > 0) why.push('還沒出廠')
+  } else overall = 'green'
+  if (overall === 'green') why.push(stage === 'warehouse' ? 'LG 倉庫有貨' : `${channel}沒有缺貨`)
+
+  const notes: string[] = []
+  if (stuck && prev) notes.push(`${md(prev.reportDate)} 到 ${md(cur.reportDate)}，貨一直在海上沒進倉（全台 ${prevSea} 台 → ${sea} 台）`)
+  const worstOrder = delayed[0]
+  if (worstOrder && worstOrder.postponed > 0) notes.push(`到貨日已經改了 ${worstOrder.postponed} 次：${worstOrder.history.map((h) => md(h.date)).join(' → ')}${worstOrder.appointment ? '' : '，還沒約定到貨日'}`)
+  if (short > 0) notes.push(`${channel}客人已下單、還沒出貨 ${short} 台${pending > 0 ? `（另 ${pending} 台已排出貨）` : ''}`)
+  if (allocTotal > supply) notes.push(`各通路總共要 ${allocTotal} 台，全台只有 ${supply} 台，${channel}不一定拿得到`)
+  if (isJys && jys && jys.gap > 0) notes.push(`集雅社客訂還差 ${jys.gap} 台：逾期 ${jys.overdue} 台＋本月 ${jys.month} 台，扣掉備貨 ${jys.stock} 台、在途 ${jys.transit} 台`)
+  if (nextShip && prevNextShip && t(nextShip) > t(prevNextShip)) notes.push(`現在下新單，最快 ${md(nextShip)} 才能出貨（${md(prev!.reportDate)} 時是 ${md(prevNextShip)}）`)
+  else if (nextShip) notes.push(`現在下新單，最快 ${md(nextShip)} 能出貨`)
+
   const reds = lights.filter((l) => l.level === 'red').length
   const yellows = lights.filter((l) => l.level === 'yellow').length
   return {
@@ -305,6 +371,7 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
     avail, sea, seaW: inv?.w ?? [], seaNoEta: inv ? inv.noeta : null, po: inv ? inv.po : null,
     short, pending, shortSource, deptShort: c?.m?.ordered ?? null, allocTotal, allocBy,
     jys: isJys ? jys : null, weeks: isJys ? weeks : [], accuracy, nextShip, prevNextShip, prevDate: prev?.reportDate ?? null, supply, prevW1: p?.inv ? pw1 : null, headline,
+    stage, overall, why, eta, etaMayDelay: maxPost > 0, plan, likely, notes,
     lights, reds, yellows, delayed, text: say.join(''),
   }
 }
@@ -317,7 +384,9 @@ export function computeAll(inp: RiskInput): ModelRisk[] {
     const r = computeModel(m.model, inp, idx)
     if (r.short > 0 || r.reds > 0 || r.yellows > 0) out.push(r)
   }
-  return out.sort((a, b) => b.reds - a.reds || b.yellows - a.yellows || b.short - a.short || a.model.localeCompare(b.model))
+  const rank = { red: 0, yellow: 1, green: 2 } as const
+  // 紅燈排最前面；同燈號依缺貨多 → 舊的燈號數
+  return out.sort((a, b) => rank[a.overall] - rank[b.overall] || b.short - a.short || b.reds - a.reds || a.model.localeCompare(b.model))
 }
 
 /** 交期延後清單（延後 1 次以上或逾期未約定）：全部型號 */
