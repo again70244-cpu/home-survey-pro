@@ -161,6 +161,13 @@ const shipFile = (eta) => xlsx([{ name: '出貨資料', rows: [SHIP_HEAD, SHIP_E
   const h = await p.evaluate(() => document.documentElement.scrollHeight / window.innerHeight)
   check(h < 2.2, `詳細頁長度約 ${h.toFixed(1)} 個畫面`)
   check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '詳細頁在手機寬度沒有左右捲動')
+  {
+    const tr = p.getByTestId('risk-track')
+    check(await tr.count() === 1, '進度條：上次說會來的貨現在到哪了')
+    const segs = await tr.locator('[data-seg]').evaluateAll((els) => els.map((e) => [e.dataset.seg, Number(e.dataset.value), e.getBoundingClientRect().width]))
+    check(segs.length >= 2 && segs.every(([, v, w]) => v > 0 && w > 0), `進度條各段都有寬度：${JSON.stringify(segs)}`)
+    check(((await tr.textContent()) ?? '').includes('11/28 時說會來'), '進度條標題寫出是哪一期說的')
+  }
   await p.screenshot({ path: path.join(S, 'risk-detail.png'), fullPage: true })
   // HW：已進倉
   await p.getByRole('button', { name: '返回到貨判斷' }).click()

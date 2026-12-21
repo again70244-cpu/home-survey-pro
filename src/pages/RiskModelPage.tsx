@@ -1,7 +1,7 @@
 /**
  * 型號進倉／到貨判斷：單一型號
  * 由上往下：型號・通路 → 答案框（已進倉／還沒進倉／還沒出廠＋最快到貨日）→ 流程（海上 → LG 倉庫 → 集雅社）
- * → 兩格數字（表上說會拿到 vs 實際可能拿到）→ 補充（灰色小字）→ 訂單明細（收起來）
+ * → 進度條（上次說會來的貨現在到哪了）→ 兩格數字（表上說會拿到 vs 實際可能拿到）→ 補充（灰色小字）→ 訂單明細（收起來）
  * 用語：不用「期」、百分比、英文欄名；數字標明「全台」或通路名稱
  */
 import { useMemo } from 'react'
@@ -53,6 +53,40 @@ function Flow({ r }: { r: ModelRisk }) {
   )
 }
 
+/** 進度條：比較那一期說會來的貨，現在到哪了 */
+const SEGS = [
+  { key: 'delivered', label: '已送到', color: '#4ade80' },
+  { key: 'waiting', label: '在倉庫等出貨', color: '#67e8f9' },
+  { key: 'remaining', label: '還沒到', color: 'rgba(255,255,255,0.28)' },
+  { key: 'cut', label: '少掉', color: '#f87171' },
+] as const
+function TrackBar({ t }: { t: NonNullable<ModelRisk['track']> }) {
+  const total = Math.max(t.promised, t.delivered + t.waiting + t.remaining + t.cut)
+  const arrived = t.delivered + t.waiting
+  const summary = t.cut === 0 || t.cut < t.promised * 0.1
+    ? `${arrived > 0 ? `已經到了 ${arrived} 台，` : ''}${t.cut > 0 ? `只少了 ${t.cut} 台` : '沒有少'}`
+    : `少了 ${t.cut} 台，可能延到更後面或分給別的通路`
+  return (
+    <section className="mt-5 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3.5" aria-label="上次說會來的貨" data-testid="risk-track">
+      <div className="text-[13px] text-sub">{md(t.from)} 時說會來 <span className="text-ink">{t.promised}</span> 台，現在：</div>
+      <div className="mt-2.5 flex h-4 overflow-hidden rounded-full bg-white/[0.06]" role="img"
+        aria-label={SEGS.map((g) => `${g.label} ${t[g.key]} 台`).join('，')}>
+        {SEGS.map((g) => t[g.key] > 0 && (
+          <span key={g.key} data-seg={g.key} data-value={t[g.key]} style={{ width: `${(t[g.key] / total) * 100}%`, background: g.color }} className="h-full border-r border-canvas/60 last:border-r-0" />
+        ))}
+      </div>
+      <ul className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[13px]" aria-hidden>
+        {SEGS.map((g) => (
+          <li key={g.key} className={`flex items-center gap-1.5 ${t[g.key] > 0 ? 'text-ink/85' : 'text-sub/60'}`}>
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: g.color }} />{g.label} <span className="tabular-nums">{t[g.key]}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[14px] text-ink/80" data-testid="risk-track-summary">{summary}</p>
+    </section>
+  )
+}
+
 export function RiskModelPage() {
   const { model = '' } = useParams()
   const [sp] = useSearchParams()
@@ -72,7 +106,10 @@ export function RiskModelPage() {
   // 「實際可能拿到」的原因
   let reason = ''
   if (r && isJys && r.plan > 0) {
-    if (!r.accuracy) reason = '沒有上次資料可參考，先照表上的數字'
+    if (!r.prevDate) reason = '沒有上次資料可參考，先照表上的數字'
+    else if (!r.accuracy && r.track && r.likely < r.plan) reason = `因為上次說會來的貨少了 ${r.track.cut} 台，照比例估`
+    else if (!r.accuracy && r.track) reason = '上次說會來的貨大多到了或還在路上，表上的數字大致可信'
+    else if (!r.accuracy) reason = `${md(r.prevDate)} 時表上沒排到集雅社的貨，先照表上的數字`
     else if (r.likely < r.plan) reason = `因為上次表上說 ${r.accuracy.predicted} 台，實際只來 ${r.accuracy.actual} 台`
     else reason = `上次表上說 ${r.accuracy.predicted} 台，實際來了 ${r.accuracy.actual} 台，表上的數字可信`
   }
@@ -97,6 +134,8 @@ export function RiskModelPage() {
 
             <Flow r={r} />
 
+            {isJys && r.track && <TrackBar t={r.track} />}
+
             {/* 兩格數字 */}
             {isJys && r.plan > 0 ? (
               <section className="mt-5" aria-label="集雅社會拿到多少">
@@ -107,7 +146,7 @@ export function RiskModelPage() {
                   </div>
                   <div className={`rounded-2xl border px-4 py-3.5 ${r.likely < r.short ? 'border-[#f87171]/40 bg-[#f87171]/[0.07]' : 'border-white/10 bg-white/[0.04]'}`} data-testid="card-likely">
                     <div className="text-[13px] text-sub">實際可能拿到</div>
-                    <div className="mt-1 text-[26px] font-light text-ink">{r.accuracy ? approxQty(r.likely) : `${r.likely} 台`}</div>
+                    <div className="mt-1 text-[26px] font-light text-ink">{r.likely !== r.plan ? approxQty(r.likely) : `${r.likely} 台`}</div>
                   </div>
                 </div>
                 {reason && <p className="mt-2 text-[14px] text-ink/75" data-testid="card-reason">{reason}</p>}

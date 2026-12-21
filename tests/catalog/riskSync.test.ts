@@ -555,6 +555,30 @@ describe('進倉／到貨判斷（白話版）', () => {
     expect(r.accuracy).toBeNull()
     expect(r.likely).toBe(r.plan)
   })
+  // DD201MEE0（12/05 → 12/19 實際資料）：表上的量一直變少，其實大多已經到了
+  const ddSnap = (reportDate: string, weekDates: string[], d: any): RiskSnapshot => ({ reportDate, sheetDate: reportDate, weekDates, models: [{ model: 'DD201MEE0', res: {}, plan: null, jys: null, ...d, m: { dept: 0, stock: 0, status: '暫停', weekly: 0, ordered: 0, pending: 0, ratio_m: null, ratio_n: null, resupply: null, next_ship: '2027-01-06', ...d.m } }] as any })
+  const ddCur = ddSnap('2026-12-19', ['2026-12-26', '2027-01-06', '2027-01-09', '2027-01-16', '2027-01-23'], { m: { alloc: [197, 67, 90, 0, 0] }, ch: { 集雅社: { short: 100, pending: 120 } }, inv: { w: [0, 0, 0, 0, 0], cy: 0, po: 0, sea: 0, avail: 61, noeta: 0 }, invd: { 集雅社: { '2026-12-09': 80 } } })
+  const ddPrev = ddSnap('2026-12-05', ['2026-12-12', '2026-12-19', '2026-12-26', '2027-01-02', '2027-01-09'], { m: { alloc: [0, 409, 0, 67, 90] }, ch: { 集雅社: { short: 200, pending: 0 } }, inv: { w: [200, 0, 0, 0, 0], cy: 0, po: 615, sea: 200, avail: 0, noeta: 0 }, invd: {} })
+  it('DD201MEE0：上次說會來的貨，已送到 80、在倉庫等出貨 120、還沒到 354，只少 12 台；不打折', () => {
+    const r = computeModel('DD201MEE0', { cur: ddCur, prev: ddPrev, orders: [], ships: [], channel: '集雅社', today: '2026-12-21' })
+    expect(r.accuracy).toBeNull() // 12/05～12/19 之間預估 0 台：沒辦法算準不準
+    expect(r.prevDate).toBe('2026-12-05') // 但不是「沒有上次資料」
+    expect(r.track).toEqual({ from: '2026-12-05', promised: 566, delivered: 80, waiting: 120, remaining: 354, cut: 12 })
+    expect(r.likely).toBe(r.plan)
+  })
+  it('DD201MEE0：海上、工廠下單都是 0 → 補充「看不到後面的貨從哪裡來」，最少黃燈', () => {
+    const r = computeModel('DD201MEE0', { cur: ddCur, prev: ddPrev, orders: [], ships: [], channel: '集雅社', today: '2026-12-21' })
+    expect(r.noSource).toBe(true)
+    expect(r.overall).toBe('yellow')
+    expect(r.why).toContain('後面的貨還沒著落')
+    expect(r.notes.some((n) => n.includes('看不到後面的貨從哪裡來'))).toBe(true)
+  })
+  it('上次說的貨少掉超過 2 成、又沒有預估可比 → 照比例打折', () => {
+    const cur = ddSnap('2026-12-19', ddCur.weekDates, { m: { alloc: [197, 0, 0, 0, 0] }, ch: { 集雅社: { short: 300, pending: 0 } }, inv: { w: [0, 0, 0, 0, 0], cy: 0, po: 500, sea: 0, avail: 0, noeta: 0 }, invd: {} })
+    const r = computeModel('DD201MEE0', { cur, prev: ddPrev, orders: [], ships: [], channel: '集雅社', today: '2026-12-21' })
+    expect(r.track).toMatchObject({ promised: 566, delivered: 0, waiting: 0, remaining: 197, cut: 369 })
+    expect(r.likely).toBe(Math.round(197 * 197 / 566))
+  })
   it('約略台數：不出現小數或百分比', () => {
     expect([0, 7, 15, 33, 40, 128].map(approxQty)).toEqual(['可能拿不到', '不到 10 台', '10 多台', '30 多台', '40 台左右', '120 多台'])
   })
