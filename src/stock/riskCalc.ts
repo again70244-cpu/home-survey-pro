@@ -100,6 +100,10 @@ export interface ModelRisk {
   etaMayDelay: boolean
   /** 比較那一期說會給這個通路的貨，現在到哪了（已送到／在倉庫等出貨／還沒到／少掉） */
   track: { from: string; promised: number; delivered: number; waiting: number; remaining: number; cut: number } | null
+  /** 已進倉時，LG 倉庫保留給集雅社（分配量的「百貨」）、扣掉已排出貨的單之後，還能補缺貨的台數；還沒進倉是 0 */
+  reserved: number
+  /** 保留給集雅社的總台數（含已排出貨的單） */
+  reservedTotal: number
   /** 表上有排給集雅社，但全台海上、工廠下單都是 0，看不到貨從哪裡來 */
   noSource: boolean
   /** 表上說會拿到（集雅社，各週合計） */
@@ -119,6 +123,8 @@ const DAY = 86400000
 const t = (iso: string) => Date.parse(iso + 'T00:00:00Z')
 export const md = (iso: string | null | undefined) => (iso ? `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}` : '')
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
+/** LG 分配量（ReservedQty）裡的「百貨」通路就是集雅社 */
+const JYS_RES = '百貨'
 const pct = (x: number) => `${Math.round(x * 100)}%`
 /** 約略台數：33 → 30 多台、8 → 不到 10 台；不出現小數或百分比 */
 export function approxQty(n: number): string {
@@ -333,7 +339,11 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   const prevSea = p?.inv?.sea ?? 0
   // 卡住：兩期都在海上（本期還沒進倉）、海運中減少不到 3 成
   const stuck = stage === 'sea' && prevSea > 0 && (sea ?? 0) > 0 && (prevSea - (sea ?? 0)) / prevSea < 0.3
-  const plan = isJys ? nearQty : 0
+  // 分配量的「百貨」就是集雅社：已進倉時，這些是倉庫裡已經保留給集雅社的貨（還沒進倉時只是對海上貨的預留，不算）
+  const reservedTotal = isJys && stage === 'warehouse' ? sum(Object.entries(c?.res ?? {}).filter(([k]) => k === JYS_RES || k.includes(DEFAULT_CHANNEL)).map(([, q]) => q)) : 0
+  // 已排出貨（待出貨）的單先用掉保留量，剩下的才能補缺貨
+  const reserved = Math.max(0, reservedTotal - pending)
+  const plan = isJys ? reserved + nearQty : 0
   // 比較那一期說會來的貨，現在到哪了：已開發票＋新增待出貨（已進倉）＋還排在原本期間內的，剩下的就是少掉的
   let track: ModelRisk['track'] = null
   if (isJys && prev && p?.m) {
@@ -341,7 +351,7 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
     const promised = sum(prev.weekDates.map((d, i) => (t(d) >= t(from) ? p.m!.alloc[i] ?? 0 : 0)))
     if (promised > 0 && last) {
       const delivered = sum(Object.entries(c?.invd[channel] ?? {}).filter(([d]) => t(d) >= t(from) && t(d) < t(cur.reportDate)).map(([, q]) => q))
-      const waiting = Math.max(0, (c?.ch[channel]?.pending ?? 0) - (p.ch[channel]?.pending ?? 0))
+      const waiting = Math.max(reservedTotal, (c?.ch[channel]?.pending ?? 0) - (p.ch[channel]?.pending ?? 0), 0)
       const remaining = sum(cur.weekDates.map((d, i) => (t(d) <= t(last) ? alloc[i] ?? 0 : 0)))
       track = { from, promised, delivered, waiting, remaining, cut: Math.max(0, promised - delivered - waiting - remaining) }
     }
@@ -349,8 +359,9 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   const keptRate = track ? (track.promised - track.cut) / track.promised : 1
   // 有「預估 vs 實際」就用它打折；沒有時（那段期間預估 0 台）看上次說的貨少了多少，少超過 2 成才打折
   // 過去到得比表上多時不加碼，最多就是表上的量
-  const likely = isJys ? Math.min(plan, nearAdj ?? (keptRate < 0.8 ? Math.round(plan * keptRate) : plan)) : 0
-  const noSource = isJys && plan > 0 && !!inv && inv.sea === 0 && inv.po === 0 && inv.noeta === 0 && inv.cy === 0 && inv.avail < plan
+  // 倉庫已保留的不打折；之後每週排到的照過去的情況打折
+  const likely = isJys ? reserved + Math.min(nearQty, nearAdj ?? (keptRate < 0.8 ? Math.round(nearQty * keptRate) : nearQty)) : 0
+  const noSource = isJys && nearQty > 0 && !!inv && inv.sea === 0 && inv.po === 0 && inv.noeta === 0 && inv.cy === 0 && inv.avail + reserved < plan
   const maxPost = Math.max(0, ...delayed.map((o) => o.postponed))
   const lastDates = delayed.map((o) => o.history[o.history.length - 1]?.date).filter((d): d is string => !!d).sort()
   // 最快到貨日：各張單目前的預計到貨日中，今天以後最早的一天；都已經過了就用最晚的那天
@@ -363,6 +374,7 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   if (!inWh && maxPost >= 2) why.push(`到貨日改了 ${maxPost} 次`)
   if (!inWh && isJys && short > 0 && plan > 0 && likely < short) why.push('可能拿到的比缺的少')
   if (!inWh && isJys && short > 0 && plan === 0) why.push('表上還沒排到集雅社')
+  if (inWh && isJys && short > 0 && likely < short) why.push('倉庫有貨，但保留給集雅社的不夠')
   let overall: ModelRisk['overall']
   if (why.length) overall = 'red'
   else if (stage === 'sea' || maxPost >= 1 || (stage === 'factory' && short > 0)) {
@@ -381,8 +393,8 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
   const worstOrder = delayed[0]
   if (worstOrder && worstOrder.postponed > 0) notes.push(`到貨日已經改了 ${worstOrder.postponed} 次：${worstOrder.history.map((h) => md(h.date)).join(' → ')}${worstOrder.appointment ? '' : '，還沒約定到貨日'}`)
   if (short > 0) notes.push(`${channel}客人已下單、還沒出貨 ${short} 台${pending > 0 ? `（另 ${pending} 台已排出貨）` : ''}`)
-  if (allocTotal > supply) notes.push(`各通路總共要 ${allocTotal} 台，全台只有 ${supply} 台，${channel}不一定拿得到`)
-  if (noSource && inv) notes.push(`表上說會給集雅社 ${plan} 台，但全台只剩倉庫 ${inv.avail} 台，海上和工廠下單都是 0，看不到後面的貨從哪裡來，可能會再延`)
+  if (allocTotal > supply && !(isJys && reserved > 0 && reserved >= short)) notes.push(`各通路總共要 ${allocTotal} 台，全台只有 ${supply} 台，${channel}不一定拿得到`)
+  if (noSource) notes.push(reserved > 0 ? `表上說會給集雅社 ${plan} 台（含倉庫已保留 ${reserved} 台），後面的 ${nearQty} 台：海上和工廠下單都是 0，看不到從哪裡來，可能會再延` : `表上說會給集雅社 ${plan} 台，但全台只剩倉庫 ${inv!.avail} 台，海上和工廠下單都是 0，看不到後面的貨從哪裡來，可能會再延`)
   if (isJys && jys && jys.gap > 0) notes.push(`集雅社客訂還差 ${jys.gap} 台：逾期 ${jys.overdue} 台＋本月 ${jys.month} 台，扣掉備貨 ${jys.stock} 台、在途 ${jys.transit} 台`)
   if (nextShip && prevNextShip && t(nextShip) > t(prevNextShip)) notes.push(`現在下新單，最快 ${md(nextShip)} 才能出貨（${md(prev!.reportDate)} 時是 ${md(prevNextShip)}）`)
   else if (nextShip) notes.push(`現在下新單，最快 ${md(nextShip)} 能出貨`)
@@ -394,7 +406,7 @@ export function computeModel(model: string, inp: RiskInput, idx?: { cur: Map<str
     avail, sea, seaW: inv?.w ?? [], seaNoEta: inv ? inv.noeta : null, po: inv ? inv.po : null,
     short, pending, shortSource, deptShort: c?.m?.ordered ?? null, allocTotal, allocBy,
     jys: isJys ? jys : null, weeks: isJys ? weeks : [], accuracy, nextShip, prevNextShip, prevDate: prev?.reportDate ?? null, supply, prevW1: p?.inv ? pw1 : null, headline,
-    stage, overall, why, eta, etaMayDelay: maxPost > 0, track, noSource, plan, likely, notes,
+    stage, overall, why, eta, etaMayDelay: maxPost > 0, track, reserved, reservedTotal, noSource, plan, likely, notes,
     lights, reds, yellows, delayed, text: say.join(''),
   }
 }

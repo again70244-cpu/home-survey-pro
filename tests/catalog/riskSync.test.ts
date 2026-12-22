@@ -579,6 +579,36 @@ describe('進倉／到貨判斷（白話版）', () => {
     expect(r.track).toMatchObject({ promised: 566, delivered: 0, waiting: 0, remaining: 197, cut: 369 })
     expect(r.likely).toBe(Math.round(197 * 197 / 566))
   })
+  // SD250HB（12/19 實際資料）：已進倉，分配量的「百貨」就是集雅社
+  const hb19 = (res: Record<string, number>, pending = 0) => ddSnap('2026-12-19', ddCur.weekDates, { model: HB, m: { alloc: [3, 0, 0, 0, 13] }, ch: { 集雅社: { short: 87, pending } }, inv: { w: [0, 0, 0, 0, 0], cy: 630, po: 590, sea: 0, avail: 215, noeta: 0 }, invd: { 集雅社: { '2026-12-04': 74, '2026-12-10': 1, '2026-12-16': 2 } }, res })
+  const hb05 = ddSnap('2026-12-05', ddPrev.weekDates, { model: HB, m: { alloc: [148, 98, 0, 0, 0] }, ch: { 集雅社: { short: 85, pending: 0 } }, inv: { w: [310, 0, 0, 0, 0], cy: 0, po: 217, sea: 310, avail: 0, noeta: 0 }, invd: { 集雅社: { '2026-12-04': 74 } }, res: {} })
+  const OTHERS = { 'ONE TIME OBS': 147, 全國: 46, 台中營銷處: 24, 燦坤: 3 }
+  it('SD250HB 12/19：倉庫保留給百貨（集雅社）132 台，夠補 87 台缺貨 → 不是紅燈，也不說「不一定拿得到」', () => {
+    const r = computeModel(HB, { cur: hb19({ ...OTHERS, 百貨: 132 }), prev: hb05, orders: [], ships: [], channel: '集雅社', today: '2026-12-22' })
+    expect(r.stage).toBe('warehouse')
+    expect(r.reserved).toBe(132)
+    expect(r.plan).toBe(132 + 16)
+    expect(r.likely).toBe(132) // 保留的不打折；之後排到的 16 台照過去情況（148 只來 3）打折成 0
+    expect(r.overall).toBe('green')
+    expect(r.notes.some((n) => n.includes('不一定拿得到'))).toBe(false)
+    expect(r.track).toMatchObject({ delivered: 3, waiting: 132 })
+  })
+  it('已進倉但保留給集雅社的不夠補缺貨 → 紅燈', () => {
+    const r = computeModel(HB, { cur: hb19({ ...OTHERS, 百貨: 20 }), prev: hb05, orders: [], ships: [], channel: '集雅社', today: '2026-12-22' })
+    expect(r.overall).toBe('red')
+    expect(r.why).toContain('倉庫有貨，但保留給集雅社的不夠')
+  })
+  it('已排出貨的單先用掉保留量（DD201：保留 149、待出貨 120 → 能補缺貨的是 29）', () => {
+    const cur = { ...ddCur, models: [{ ...ddCur.models[0], res: { 百貨: 149, ETC: 75 } }] }
+    const r = computeModel('DD201MEE0', { cur, prev: ddPrev, orders: [], ships: [], channel: '集雅社', today: '2026-12-21' })
+    expect(r.reservedTotal).toBe(149)
+    expect(r.reserved).toBe(29)
+  })
+  it('還沒進倉時，百貨的保留量不算（只是對海上貨的預留）', () => {
+    const r = computeModel(HB, { ...hbScenario(), today: '2026-12-19' })
+    expect(r.reserved).toBe(0)
+    expect(r.plan).toBe(102)
+  })
   it('約略台數：不出現小數或百分比', () => {
     expect([0, 7, 15, 33, 40, 128].map(approxQty)).toEqual(['可能拿不到', '不到 10 台', '10 多台', '30 多台', '40 台左右', '120 多台'])
   })

@@ -87,6 +87,33 @@ function TrackBar({ t }: { t: NonNullable<ModelRisk['track']> }) {
   )
 }
 
+/** 倉庫保留給集雅社 vs 客人在等：兩條長條比長短 */
+function ReservedBar({ r }: { r: ModelRisk }) {
+  const max = Math.max(r.reserved, r.short, 1)
+  const enough = r.reserved >= r.short
+  const rows = [
+    { key: 'reserved', label: r.reservedTotal > r.reserved ? `倉庫保留給集雅社（另 ${r.reservedTotal - r.reserved} 台已排出貨）` : '倉庫保留給集雅社', v: r.reserved, color: enough ? '#4ade80' : '#f5b04a' },
+    { key: 'short', label: '客人在等', v: r.short, color: 'rgba(255,255,255,0.4)' },
+  ]
+  return (
+    <section className="mt-5 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3.5" aria-label="倉庫保留給集雅社" data-testid="risk-reserved" data-enough={enough}>
+      <ul className="space-y-2">
+        {rows.map((x) => (
+          <li key={x.key}>
+            <div className="flex items-baseline justify-between text-[13px]"><span className="text-sub">{x.label}</span><span className="tabular-nums text-ink">{x.v} 台</span></div>
+            <div className="mt-1 h-3 overflow-hidden rounded-full bg-white/[0.06]">
+              <span data-bar={x.key} className="block h-full rounded-full" style={{ width: `${(x.v / max) * 100}%`, background: x.color }} />
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-[14px] text-ink/80" data-testid="risk-reserved-summary">
+        {r.short === 0 ? `倉庫已保留 ${r.reserved} 台給集雅社` : enough ? `夠補缺貨，還多 ${r.reserved - r.short} 台` : `還差 ${r.short - r.reserved} 台`}
+      </p>
+    </section>
+  )
+}
+
 export function RiskModelPage() {
   const { model = '' } = useParams()
   const [sp] = useSearchParams()
@@ -106,7 +133,9 @@ export function RiskModelPage() {
   // 「實際可能拿到」的原因
   let reason = ''
   if (r && isJys && r.plan > 0) {
-    if (!r.prevDate) reason = '沒有上次資料可參考，先照表上的數字'
+    const later = r.plan - r.reserved, laterLikely = r.likely - r.reserved
+    if (r.reserved > 0) reason = `其中 ${r.reserved} 台已經保留在倉庫${later > 0 ? `；之後排到的 ${later} 台${laterLikely < later ? (laterLikely > 0 ? `，照過去的情況可能只來 ${laterLikely} 台` : '，照過去的情況可能拿不到') : ''}` : ''}`
+    else if (!r.prevDate) reason = '沒有上次資料可參考，先照表上的數字'
     else if (!r.accuracy && r.track && r.likely < r.plan) reason = `因為上次說會來的貨少了 ${r.track.cut} 台，照比例估`
     else if (!r.accuracy && r.track) reason = '上次說會來的貨大多到了或還在路上，表上的數字大致可信'
     else if (!r.accuracy) reason = `${md(r.prevDate)} 時表上沒排到集雅社的貨，先照表上的數字`
@@ -134,6 +163,7 @@ export function RiskModelPage() {
 
             <Flow r={r} />
 
+            {isJys && r.reservedTotal > 0 && <ReservedBar r={r} />}
             {isJys && r.track && <TrackBar t={r.track} />}
 
             {/* 兩格數字 */}

@@ -174,6 +174,12 @@ const shipFile = (eta) => xlsx([{ name: '出貨資料', rows: [SHIP_HEAD, SHIP_E
   await hwRow.click()
   await p.getByRole('heading', { name: HW }).waitFor()
   check((await p.getByTestId('risk-answer').textContent()).startsWith('已進倉') && (await p.getByTestId('risk-flow').textContent()).includes('全台可用 145 台'), 'HW 詳細：已進倉（全台可用 145 台）')
+  {
+    const rv = p.getByTestId('risk-reserved')
+    check(await rv.count() === 1 && (await rv.getAttribute('data-enough')) === 'true', 'HW：倉庫保留給集雅社（百貨）的量，夠補缺貨')
+    check(((await rv.textContent()) ?? '').includes('倉庫保留給集雅社'), `保留長條：${await rv.textContent()}`)
+    check(await rv.locator('[data-bar]').count() === 2, '保留 vs 客人在等：兩條長條')
+  }
   await p.screenshot({ path: path.join(S, 'risk-detail-hw.png'), fullPage: true })
   await p.getByRole('button', { name: '返回到貨判斷' }).click()
   await p.getByRole('heading', { name: '進倉／到貨判斷' }).waitFor()
