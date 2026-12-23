@@ -20,6 +20,9 @@ import { TEMPLATES, type TemplateDef } from '../templates'
 import { resolveTarget, stepStatus, visibleFields, visibleShots, type DimKey, type FieldStep, type StepContext } from '../templates/steps'
 import type { ShotItem, TemplateField } from '../templates/washer'
 import { RISK_LABEL, type Finding } from '../rules/types'
+import { TopView } from '../components/TopView'
+import { cutoutFor, frontFromTotalDepth, simPhotos, simUnits, topViewData } from '../sim/sim'
+import { mediaUrl, useMedia } from '../catalog/productMedia'
 
 const DIM_LABEL: Record<DimKey, string> = { width_cm: '寬', depth_cm: '深', height_cm: '高' }
 type Passage = 'elevator' | 'stairs'
@@ -230,6 +233,14 @@ export function FieldPage() {
     return { survey, ...(await loadField(def, id!, tplId)) }
   }, [id, def, tplId, userId])
 
+  // 先把所選型號的去背圖存到手機，現場沒訊號時模擬圖也能用
+  const media = useMedia(userId)
+  const models = data ? data.products.map((p) => p.model_code).join('|') : ''
+  useEffect(() => {
+    if (!media || !models) return
+    for (const m of models.split('|')) { const c = cutoutFor(m, media); if (c) void mediaUrl(c.path).catch(() => {}) }
+  }, [media, models])
+
   const stepParam = params.get('step')
   const idx = stepParam === 'done' ? -1 : Math.max(0, Math.min((def?.steps.length ?? 1) - 1, Number(stepParam) || 0))
   useEffect(() => {
@@ -274,6 +285,8 @@ export function FieldPage() {
     }
   }
 
+  const canSim = simPhotos(d.photos).length > 0 && simUnits(def, d.products, d.values.stacked === 'yes').units.length > 0
+  const openSim = () => nav(`/survey/${id}/sim/${def.id}`)
   const doneCount = statuses.filter((s) => s.done).length
   const Progress = (
     <div className="min-w-0 flex-1">
@@ -371,6 +384,7 @@ export function FieldPage() {
         </main>
         <div className="fixed inset-x-0 bottom-0 z-20 bg-gradient-to-t from-canvas from-55% to-transparent px-4 pb-[calc(env(safe-area-inset-bottom)+1rem)] pt-6">
           <div className="mx-auto max-w-2xl space-y-2">
+            {canSim && <button type="button" onClick={openSim} className="glass h-12 w-full rounded-full border border-accent/40 text-[15px] text-ink">看現場模擬圖</button>}
             <button type="button" onClick={() => nav(`/survey/${id}/report`)} className="glass-dark h-14 w-full rounded-full text-[17px] tracking-[0.06em]">產生場勘報告</button>
             <button type="button" onClick={back} className="glass h-12 w-full rounded-full text-[15px] text-ink">回到場勘頁</button>
           </div>
@@ -409,6 +423,8 @@ export function FieldPage() {
     fileRef.current?.click()
   }
 
+  const top = step.key === 'front' ? topViewData(def, d.products, d.installArea, d.values) : null
+  const fromTotal = step.key === 'front' ? frontFromTotalDepth(def, d.products, d.installArea) : null
   const hasInputs = !!step.dims || fields.length > 0
   return (
     <div className="min-h-dvh pb-36">
@@ -461,6 +477,14 @@ export function FieldPage() {
               </div>
             )}
             {fields.map((f) => <BigField key={f.key} f={f} value={d.values[f.key]} onSave={(v) => void save({ values: { [f.key]: v } })} />)}
+            {fromTotal && d.values.front_clearance_cm !== fromTotal.front && (
+              <div>
+                <button type="button" onClick={() => void save({ values: { front_clearance_cm: fromTotal.front } })} className="glass flex min-h-12 w-full items-center justify-center rounded-full px-4 py-2 text-[15px] text-ink" data-testid="front-from-total">
+                  用總深度帶入前方空間：{fromTotal.front} 公分
+                </button>
+                <p className="mt-1.5 text-[12px] text-sub">總深度 {fromTotal.total} − 後方預留 {fromTotal.back} − 機身 {fromTotal.body}。安裝位置的「深」有量到前方障礙物時才適用。</p>
+              </div>
+            )}
             {related.length > 0 ? (
               <ul className="space-y-2" aria-label="這一步的提醒">
                 {related.map((f) => (
@@ -474,6 +498,13 @@ export function FieldPage() {
             ) : (
               st.done && <p className="text-[14px] text-ink/75" data-testid="step-ok">✓ 這一步沒有發現問題</p>
             )}
+          </section>
+        )}
+
+        {top && (
+          <section className="glass-card p-4" aria-label="開門俯視圖">
+            <div className="mb-3 text-[13px] text-sub">開門俯視圖（公分）</div>
+            <TopView d={top} />
           </section>
         )}
 
@@ -502,6 +533,9 @@ export function FieldPage() {
             })}
             {busy && <p className="text-[13px] text-sub">處理照片中…</p>}
           </section>
+        )}
+        {step.key === 'install' && canSim && (
+          <button type="button" onClick={openSim} className="glass-dark flex h-14 w-full items-center justify-center rounded-full text-[16px]">看現場模擬圖</button>
         )}
         <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" data-testid="field-shot-input" onChange={(e) => { void onFile(e.target.files); e.target.value = '' }} />
       </main>

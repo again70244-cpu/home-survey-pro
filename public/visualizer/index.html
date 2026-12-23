@@ -1,0 +1,280 @@
+<!doctype html>
+<!-- 空間合成引擎：由 src/pages/SimPage.tsx 以 iframe 開啟（通訊協定見 app.js 最下方「內嵌模式」）。單獨開啟時是完整的手動工作台。 -->
+<html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>空間合成工作台</title>
+<link rel="stylesheet" href="app.css">
+</head><body>
+<div class="app">
+  <div class="stage-col">
+    <header class="top">
+      <div class="mark"><b>空間合成工作台</b><span>LG Home Visualizer</span></div>
+      <div class="priv"><i></i>影像僅在本機處理，不會上傳</div>
+    </header>
+
+    <div class="stage">
+      <span class="demo-badge" id="demoBadge">示範素材</span>
+      <canvas id="view" aria-label="合成預覽畫布，可拖曳商品與視平線"></canvas>
+      <div class="flash" id="flash" role="status" hidden></div>
+    </div>
+
+    <div class="em" id="em" hidden>
+      <div id="em-cal" hidden>
+        <p id="em-cal-msg"></p>
+        <div class="em-row">
+          <button class="btn" id="em-cal-skip" type="button">先跳過</button>
+          <button class="btn primary" id="em-cal-ok" type="button">對準了</button>
+        </div>
+      </div>
+      <div id="em-ctl" hidden>
+        <label class="em-rot"><span>轉向</span><input type="range" id="em-rotate" min="-72" max="72" step="1" value="0" aria-label="轉向"><b id="em-rotate-v">0°</b></label>
+        <div class="em-row">
+          <button class="btn" id="em-recal" type="button">重新對準寬度</button>
+          <button class="btn" id="em-door-w" type="button" hidden>打開洗衣門</button>
+          <button class="btn" id="em-door-d" type="button" hidden>打開乾衣門</button>
+          <button class="btn" id="em-more" type="button">更多調整</button>
+        </div>
+      </div>
+    </div>
+    <dl class="status">
+      <div class="stat"><dt>實際尺寸 寬×深×高</dt><dd id="s-dim">—</dd></div>
+      <div class="stat"><dt>此位置比例尺</dt><dd id="s-scale">—</dd></div>
+      <div class="stat"><dt>畫面佔高</dt><dd id="s-px">—</dd></div>
+      <div class="stat"><dt>比例偏差</dt><dd id="s-dev">—</dd></div>
+          <div class="stat"><dt>牆面基準</dt><dd id="s-room">未校正</dd></div>
+    </dl>
+  </div>
+
+  <aside class="rail">
+    <div class="rail-scroll">
+
+      <section class="step on">
+        <div class="step-hd"><i class="step-n">1</i><h3>載入素材</h3></div>
+        <div class="step-body">
+          <label class="drop" id="dropRoom">
+            <b>客戶空間照片</b><span id="nameRoom">示範場景</span>
+            <input type="file" id="f-room" accept="image/*">
+          </label>
+          <label class="fld">
+            <span style="font-size:11.5px;color:var(--ink-dim)">3D 型號（免去背圖）</span>
+            <select id="p-model">
+              <option value="">不使用 3D（用商品去背圖）</option>
+              <option value="s2220">WD-S2220B 洗乾衣機</option>
+            </select>
+          </label>
+          <div class="swatches" id="door-ctl" style="grid-template-columns:repeat(2,1fr)" hidden>
+            <button class="sw" id="btn-door-w" type="button">打開洗衣門</button>
+            <button class="sw" id="btn-door-d" type="button">打開乾衣門</button>
+          </div>
+          <p class="hint" id="m3d-hint" hidden>尺寸依型錄：寬 70 × 高 189 × 深 83 cm，門開 90° 總深 146 cm。外形是依產品照做的示意模型，下單前請現場量尺寸。</p>
+          <label class="drop" id="dropProd">
+            <b>商品去背圖（PNG）</b><span id="nameProd">示範商品</span>
+            <input type="file" id="f-prod" accept="image/*">
+          </label>
+          <p class="hint">去背圖請用透明背景 PNG，長邊建議 1500px 以上；邊緣若殘留白邊，用第 5 階段的「邊緣修整」清除。</p>
+        </div>
+      </section>
+
+      <section class="step">
+        <div class="step-hd"><i class="step-n">2</i><h3>真實比例校正</h3><em>關鍵</em></div>
+        <div class="step-body">
+          <label class="fld">
+            <span style="font-size:11.5px;color:var(--ink-dim)">商品高度 · 依型錄實際尺寸</span>
+            <select id="p-preset">
+              <option value="">選擇常見品類（參考值，可自行修改）…</option>
+              <option value="189,83">WD-S2220 系列洗乾衣機 · 高 189 / 深 83</option>
+              <option value="170,78">直立式洗乾衣機 · 高 170 / 深 78</option>
+              <option value="179,92">對開門冰箱 · 高 179 / 深 92</option>
+              <option value="85,69">滾筒洗衣機 · 高 85 / 深 69</option>
+              <option value="100,38">空氣清淨機 · 高 100 / 深 38</option>
+              <option value="185,69">衣物護理機 · 高 185 / 深 69</option>
+              <option value="60,32">除濕機 · 高 60 / 深 32</option>
+            </select>
+          </label>
+          <div class="row">
+            <label class="fld">
+              <div class="fld-top"><span>實際高度</span><b>cm</b></div>
+              <input type="number" id="p-height" value="170" min="10" max="300" step="1">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>實際深度</span><b>cm</b></div>
+              <input type="number" id="p-depth" value="78" min="5" max="200" step="1">
+            </label>
+          </div>
+          <label class="fld">
+            <div class="fld-top"><span>拍照時的相機高度</span><b id="v-camh">145 cm</b></div>
+            <input type="range" id="c-camh" min="60" max="220" step="1" value="145">
+          </label>
+          <div class="swatches" style="grid-template-columns:repeat(3,1fr)">
+            <button class="sw" data-camh="145" type="button">站姿 145</button>
+            <button class="sw" data-camh="115" type="button">微蹲 115</button>
+            <button class="sw" data-camh="105" type="button">蹲姿 105</button>
+          </div>
+          <p class="hint">高型家電（洗乾衣機、冰箱、衣物護理機）用站姿，相機比商品矮就不必推算頂面。矮型家電（洗衣機、清淨機、除濕機）蹲低拍，看到的頂面越少越真。這三個值請依你自己實測的持機高度調整。</p>
+          <label class="fld">
+            <div class="fld-top"><span>視平線位置</span><b id="v-horizon">42%</b></div>
+            <input type="range" id="c-horizon" min="2" max="96" step="0.2" value="42">
+          </label>
+          <label class="fld">
+            <div class="fld-top"><span>鏡頭視角</span><b id="v-fov">75°</b></div>
+            <input type="range" id="c-fov" min="20" max="110" step="1" value="75">
+          </label>
+          <div class="swatches" style="grid-template-columns:repeat(3,1fr)">
+            <button class="sw" data-fov="104" type="button">手機超廣角</button>
+            <button class="sw" data-fov="75" type="button">手機主鏡</button>
+            <button class="sw" data-fov="48" type="button">相機標準</button>
+          </div>
+          <p class="hint" id="fov-src" style="margin-top:-4px">來源：手動設定</p>
+          <button class="btn wide" id="btn-vp" type="button">用消失點自動校正</button>
+          <button class="btn wide" id="btn-vp-apply" type="button" hidden>套用消失點</button>
+          <p class="hint">視平線＝拍照時鏡頭的水平高度，設錯會讓商品整個放大或縮小。<b style="color:var(--ink-dim)">建議用消失點自動校正</b>：在照片上拉兩條沿著地面的線（例如左邊牆腳線、右邊女兒牆底線），交點會同時算出正確的視平線，以及房間的牆面方向 — 轉向角會改成相對牆面，就不會轉錯邊。</p>
+        </div>
+      </section>
+
+      <section class="step">
+        <div class="step-hd"><i class="step-n">3</i><h3>擺放、轉向與透視</h3></div>
+        <div class="step-body">
+          <p class="hint" style="margin-top:0">直接在畫面上拖曳商品；拖視平線可重新校正。</p>
+          <label class="fld">
+            <div class="fld-top"><span>水平轉向 · 相對牆面</span><b id="v-rotate">0°</b></div>
+            <input type="range" id="c-rotate" min="-72" max="72" step="0.5" value="0">
+          </label>
+          <label class="fld">
+            <div class="fld-top"><span>側面明暗</span><b id="v-sideshade">42%</b></div>
+            <input type="range" id="c-sideshade" min="0" max="100" step="1" value="42">
+          </label>
+          <p class="hint">轉向時側面由幾何運算即時生成，材質取自去背圖的邊緣像素，所以顏色與商品一致。側面僅作擺放示意，細節不會與實機相同。</p>
+          <label class="fld">
+            <div class="fld-top"><span>尺寸微調</span><b id="v-size">100%</b></div>
+            <input type="range" id="c-size" min="50" max="180" step="1" value="100">
+          </label>
+          <label class="fld">
+            <div class="fld-top"><span>垂直透視（上窄下寬）</span><b id="v-keystone">0</b></div>
+            <input type="range" id="c-keystone" min="-14" max="14" step="0.5" value="0">
+          </label>
+          <button class="btn wide" id="btn-flip" type="button">水平鏡射</button>
+        </div>
+      </section>
+      <section class="step">
+        <div class="step-hd"><i class="step-n">4</i><h3>光影與融合</h3></div>
+        <div class="step-body">
+
+          <div class="grp">
+            <span class="grp-t">拍攝時的光線</span>
+            <div class="swatches" style="grid-template-columns:repeat(2,1fr)">
+              <button class="sw" data-scene="balcony" type="button">陽台／戶外</button>
+              <button class="sw" data-scene="indoor" type="button">室內燈光</button>
+              <button class="sw" data-scene="cloudy" type="button">陰天／窗邊</button>
+              <button class="sw" data-scene="sun" type="button">陽光直射</button>
+            </div>
+          </div>
+
+          <div class="grp">
+            <span class="grp-t">光從哪裡來</span>
+            <div class="row">
+              <button class="btn sm" id="btn-light" type="button" style="flex:1">在照片上點光源</button>
+              <button class="btn sm" id="btn-light-auto" type="button" style="flex:1">自動偵測</button>
+            </div>
+            <p class="hint" id="light-src">尚未設定，使用預設方向。點一下照片裡的窗戶或燈，陰影就會往反方向倒。</p>
+          </div>
+
+          <div class="grp">
+            <span class="grp-t">地板材質</span>
+            <div class="swatches" style="grid-template-columns:repeat(3,1fr)">
+              <button class="sw" data-floor="0" type="button">霧面</button>
+              <button class="sw" data-floor="1" type="button">一般</button>
+              <button class="sw" data-floor="2" type="button">亮面</button>
+            </div>
+            <p class="hint">木地板、水泥選霧面；一般磁磚選一般；拋光石英磚、大理石選亮面 — 亮面地板會映出商品的倒影。</p>
+          </div>
+
+          <button class="btn wide" id="btn-adv" type="button">進階調整</button>
+
+          <div id="adv" hidden style="display:flex;flex-direction:column;gap:11px;margin-top:2px">
+            <span class="grp-t">陰影</span>
+            <label class="fld">
+              <div class="fld-top"><span>接觸陰影濃度</span><b id="v-contactop">88%</b></div>
+              <input type="range" id="c-contactop" min="0" max="100" step="1" value="88">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>接觸陰影範圍</span><b id="v-contactspread">100%</b></div>
+              <input type="range" id="c-contactspread" min="80" max="140" step="1" value="100">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>光源方向</span><b id="v-shadowdir">205°</b></div>
+              <input type="range" id="c-shadowdir" min="0" max="360" step="1" value="205">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>投射陰影長度</span><b id="v-shadowlen">55%</b></div>
+              <input type="range" id="c-shadowlen" min="0" max="160" step="1" value="55">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>陰影柔和度</span><b id="v-shadowsoft">14</b></div>
+              <input type="range" id="c-shadowsoft" min="0" max="60" step="0.5" value="14">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>投射陰影濃度</span><b id="v-shadowop">48%</b></div>
+              <input type="range" id="c-shadowop" min="0" max="100" step="1" value="48">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>地板倒影</span><b id="v-refl">14%</b></div>
+              <input type="range" id="c-refl" min="0" max="60" step="1" value="14">
+            </label>
+
+            <span class="grp-t" style="margin-top:4px">融合</span>
+            <label class="fld">
+              <div class="fld-top"><span>曝光匹配</span><b id="v-harm">55%</b></div>
+              <input type="range" id="c-harm" min="0" max="100" step="1" value="55">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>環境染色</span><b id="v-tint">22%</b></div>
+              <input type="range" id="c-tint" min="0" max="100" step="1" value="22">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>亮度</span><b id="v-bright">0</b></div>
+              <input type="range" id="c-bright" min="-45" max="45" step="1" value="0">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>色溫</span><b id="v-warm">0</b></div>
+              <input type="range" id="c-warm" min="-45" max="45" step="1" value="0">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>邊緣修整（去白邊）</span><b id="v-trim">1 px</b></div>
+              <input type="range" id="c-trim" min="0" max="5" step="1" value="1">
+            </label>
+            <label class="fld">
+              <div class="fld-top"><span>雜訊匹配</span><b id="v-grain">35%</b></div>
+              <input type="range" id="c-grain" min="0" max="100" step="1" value="35">
+            </label>
+            <button class="btn wide sm" id="btn-reset-adv" type="button">回到場景預設值</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="step">
+        <div class="step-hd"><i class="step-n">5</i><h3>檢視與輸出</h3></div>
+        <div class="step-body">
+          <button class="btn wide" id="btn-compare" type="button">按住比對原圖</button>
+        </div>
+      </section>
+    </div>
+    </div>
+
+    <div class="rail-foot">
+      <button class="btn primary wide" id="btn-export" type="button">輸出合成圖（原始解析度）</button>
+      <button class="btn wide sm" id="btn-reset" type="button">全部重設</button>
+    </div>
+  </aside>
+</div>
+
+<div class="sheet" id="sheet" hidden>
+  <img id="sheet-img" alt="合成結果，原始解析度">
+  <p id="sheet-msg"></p>
+  <div class="row">
+    <button class="btn primary" id="btn-share" type="button" hidden>分享／存到相簿</button>
+    <button class="btn" id="btn-dl" type="button" hidden>下載 PNG</button>
+    <button class="btn" id="btn-close" type="button">關閉</button>
+  </div>
+</div>
+<script src="m3d.js"></script>
+<script src="app.js"></script>
+</body></html>

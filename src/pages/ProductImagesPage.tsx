@@ -11,6 +11,7 @@ import { ProductPicker } from '../components/ProductPicker'
 import { useToast } from '../components/Toast'
 import { MediaImg, productGallery } from '../components/ProductThumb'
 import { ProductImage } from './CatalogPage'
+import { isCutout } from '../sim/sim'
 import { addProductImage, mediaMatches, refreshMedia, setImageModels, setImageOrder, sortMedia, useMedia, type ProductMedia } from '../catalog/productMedia'
 
 const sameModel = (a: string, b: string) => a.toUpperCase().replace(/[\s\-_.]/g, '') === b.toUpperCase().replace(/[\s\-_.]/g, '')
@@ -83,7 +84,7 @@ export function ProductImagesPage() {
               <li key={m.id} className="flex gap-3" data-media-item={m.id}>
                 <MediaImg path={m.path} className="h-24 w-24 shrink-0 rounded-xl border border-line" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[13px] text-sub">{m.model_codes.length > 1 ? `共用於 ${m.model_codes.length} 個型號` : '只用於這個型號'}{m.source_url ? '・從試算表搬入' : ''}</p>
+                  <p className="text-[13px] text-sub">{m.model_codes.length > 1 ? `共用於 ${m.model_codes.length} 個型號` : '只用於這個型號'}{m.source_url ? '・從試算表搬入' : ''}{isCutout(m) ? '・去背圖（現場模擬圖使用）' : ''}</p>
                   <div className="mt-2 flex flex-wrap gap-2">
                     <button type="button" disabled={!!busy || i === 0} onClick={() => void move(i, -1)} aria-label={`第 ${i + 1} 張往前`} className="glass h-9 w-9 rounded-full text-ink disabled:opacity-30">↑</button>
                     <button type="button" disabled={!!busy || i === mine.length - 1} onClick={() => void move(i, 1)} aria-label={`第 ${i + 1} 張往後`} className="glass h-9 w-9 rounded-full text-ink disabled:opacity-30">↓</button>
@@ -137,7 +138,7 @@ export function ProductImagesPage() {
               ))}
             </ul>
           )}
-          <p className="mt-2 text-xs text-sub">圖片會壓縮成長邊 4000 像素（規格表小字放大仍清楚），存在你的私人空間，只有你的帳號看得到。</p>
+          <p className="mt-2 text-xs text-sub">圖片會壓縮成長邊 4000 像素（規格表小字放大仍清楚），存在你的私人空間，只有你的帳號看得到。透明背景的 PNG 會保留透明，當作現場模擬圖的去背圖（請用正面、整台完整的圖）。</p>
         </section>
         <ErrorBox>{error}</ErrorBox>
       </main>
