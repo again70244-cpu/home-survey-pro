@@ -185,6 +185,7 @@ export function keyPhotos(d: ReportData, max = 4): (ReportPhoto & { areaName: st
   const score = (p: (typeof all)[number]) => {
     const k = p.shotKey ? SHOT_PRIORITY.indexOf(p.shotKey) : -1
     if (k >= 0) return k
+    if (p.shotKey === 'simulation') return 90 // 模擬圖不是現場照片，排在所有實拍之後
     if (p.shotKey) return 50
     return install.has(p.areaId) ? 60 : 70
   }

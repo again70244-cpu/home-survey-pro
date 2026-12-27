@@ -116,3 +116,11 @@ App 啟動、登入、`online` 事件、資料寫入後（debounce 1.5 秒）、
 | 6 | 多頁 PNG 報告與分享 | Android 一次分享全部頁面到 LINE |
 | 7 | PWA 安裝、備份與還原 | 安裝到主畫面；備份 ZIP 還原不重複 |
 | 8 | Android 實機完整測試 | 第十四節 10 項驗收 |
+
+## 10. 現場模擬圖（0.8.0）
+* 路由 `/survey/:id/sim/:tpl`（`src/pages/SimPage.tsx`），資料整理在 `src/sim/sim.ts`（純函式，有單元測試）。
+* 合成引擎在 `public/visualizer/`，以同網域 iframe 開啟、用 `postMessage` 溝通；全部檔案隨 PWA 預先快取，離線可用。
+* 比例：使用者把兩點對準安裝位置左右牆腳，以場勘的「寬」換算；改寬度後自動重算。
+* 擺放位置存在本機 `meta`（`sim:<照片 id>`），不同步。存到場勘的模擬圖是一般照片，`shot_key = 'simulation'`。
+* 去背圖：在「管理圖片」上傳透明背景 PNG，保留為 `.png`；沒有去背圖時以尺寸方塊代替。
+* 新增 3D 型號：模型檔放 `public/visualizer/model-*.js`，並登錄 `sim.ts` 的 `MODELS_3D` 與 `app.js`。

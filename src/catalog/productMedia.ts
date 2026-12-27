@@ -8,7 +8,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
 import { supabase } from '../lib/supabase'
-import { compressImage } from '../lib/image'
+import { compressCutout, compressImage } from '../lib/image'
 import type { CatalogProduct } from './types'
 
 export const MEDIA_CACHE_KEY = 'pmedia:cache'
@@ -137,17 +137,20 @@ export function useMediaUrl(path: string | null | undefined): string | null | fa
 export const mediaUrl = loadBlobUrl
 
 // ---- 新增、套用、移除 ------------------------------------------------------
-async function upload(userId: string, file: Blob) {
-  const c = await compressImage(file, PRODUCT_MAX_EDGE, 0.88)
-  const path = `${userId}/${crypto.randomUUID()}.jpg`
-  const { error } = await supabase!.storage.from(BUCKET).upload(path, c.blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false })
+/** keepAlpha：透明背景的圖片存成 .png（副檔名就是「去背圖」的標記，現場模擬圖會使用），其他一律 .jpg */
+async function upload(userId: string, file: Blob, keepAlpha: boolean) {
+  const cut = keepAlpha ? await compressCutout(file) : null
+  const c = cut ?? (await compressImage(file, PRODUCT_MAX_EDGE, 0.88))
+  const type = cut ? 'image/png' : 'image/jpeg'
+  const path = `${userId}/${crypto.randomUUID()}.${cut ? 'png' : 'jpg'}`
+  const { error } = await supabase!.storage.from(BUCKET).upload(path, c.blob, { contentType: type, cacheControl: '31536000', upsert: false })
   if (error) throw new Error(`圖片上傳失敗：${error.message}`)
-  try { await (await caches.open(BLOB_CACHE)).put(blobKey(path), new Response(c.blob, { headers: { 'content-type': 'image/jpeg' } })) } catch { /* 略過 */ }
+  try { await (await caches.open(BLOB_CACHE)).put(blobKey(path), new Response(c.blob, { headers: { 'content-type': type } })) } catch { /* 略過 */ }
   return { path, width: c.width, height: c.height }
 }
 
 export async function addProductImage(userId: string, file: Blob, models: string[], sortOrder: number, sourceUrl: string | null = null) {
-  const up = await upload(userId, file)
+  const up = await upload(userId, file, sourceUrl === null)
   const { error } = await supabase!.from('product_images').insert({ model_codes: models, path: up.path, source_url: sourceUrl, width: up.width, height: up.height, sort_order: sortOrder })
   if (error) {
     await supabase!.storage.from(BUCKET).remove([up.path]).catch(() => {})

@@ -5,6 +5,7 @@ import { templateRowId } from '../db/repo'
 import { TEMPLATES, type TemplateDef } from '../templates'
 import { allStepStatus, loadField } from '../pages/FieldPage'
 import { Icon } from './ui'
+import { simPhotos, simUnits } from '../sim/sim'
 
 const RING = 2 * Math.PI * 28
 
@@ -22,6 +23,7 @@ function FieldCard({ def, surveyId }: { def: TemplateDef; surveyId: string }) {
   const next = nextIdx >= 0 ? def.steps[nextIdx] : null
   const noPhoto = st.filter((s) => s.photoMissing).length
   const shortTitle = def.title.replace('現場檢查', '')
+  const canSim = simPhotos(data.photos).length > 0 && simUnits(def, data.products, data.values.stacked === 'yes').units.length > 0
   return (
     <section className="glass-card my-3 p-5" aria-label={`${shortTitle}現場拍攝`}>
       <div className="flex items-center gap-4">
@@ -49,6 +51,9 @@ function FieldCard({ def, surveyId }: { def: TemplateDef; surveyId: string }) {
         {Icon.camera}
         {done === 0 ? '開始現場拍攝' : next ? '繼續現場拍攝' : '檢視現場拍攝'}
       </button>
+      {canSim && (
+        <button type="button" onClick={() => nav(`/survey/${surveyId}/sim/${def.id}`)} className="glass mt-2.5 h-12 w-full rounded-full text-[15px] text-ink">看現場模擬圖</button>
+      )}
     </section>
   )
 }
