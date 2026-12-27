@@ -12,7 +12,7 @@ const ic = (d: React.ReactNode) => (
 const TABS = [
   { path: '/', label: '場勘', aria: '場勘紀錄', icon: ic(<><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4.5V3h6v1.5M8.5 10h7M8.5 14h7M8.5 18h4" /></>) },
   { path: '/catalog', label: '產品', aria: 'LG 產品知識庫', icon: ic(<><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z" /><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z" /></>) },
-  { path: '/stock', label: '到貨', aria: '集雅社到貨', icon: ic(<><path d="M2.5 7h11v9h-11zM13.5 10h4l3 3v3h-7z" /><circle cx="6.5" cy="17.5" r="1.7" /><circle cx="16.5" cy="17.5" r="1.7" /></>) },
+  { path: '/stock', label: '貨況', aria: '貨況', icon: ic(<><path d="M2.5 7h11v9h-11zM13.5 10h4l3 3v3h-7z" /><circle cx="6.5" cy="17.5" r="1.7" /><circle cx="16.5" cy="17.5" r="1.7" /></>) },
 ]
 
 export function TabBar() {

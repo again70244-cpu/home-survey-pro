@@ -3,8 +3,7 @@ import { AuthProvider, useAuth } from './auth/AuthProvider'
 import { isSupabaseConfigured } from './lib/supabase'
 import { ForgotPasswordPage, LoginPage, ResetPasswordPage, SetupNeededPage } from './pages/AuthPages'
 import { StockPage } from './pages/StockPage'
-import { RiskPage } from './pages/RiskPage'
-import { RiskModelPage } from './pages/RiskModelPage'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { PromoPage } from './pages/PromoPage'
 import { PromoEditPage } from './pages/PromoEditPage'
 import { ProductImagesPage } from './pages/ProductImagesPage'
@@ -72,8 +71,9 @@ function AppRoutes() {
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/catalog" element={<CatalogPage />} />
       <Route path="/stock" element={<StockPage />} />
-      <Route path="/stock/risk" element={<RiskPage />} />
-      <Route path="/stock/risk/:model" element={<RiskModelPage />} />
+      {/* 到貨判斷已合進貨況頁：舊網址轉過去 */}
+      <Route path="/stock/risk" element={<RiskRedirect />} />
+      <Route path="/stock/risk/:model" element={<RiskRedirect />} />
       <Route path="/catalog/multi-split" element={<MultiSplitPage />} />
       <Route path="/catalog/promo/new" element={<PromoEditPage />} />
       <Route path="/catalog/promo/:pid" element={<PromoPage />} />
@@ -101,4 +101,16 @@ export default function App() {
       </ToastProvider>
     </AuthProvider>
   )
+}
+
+/** 舊的到貨判斷網址 → 貨況頁（清單：只看缺貨；型號：直接打開那一張） */
+function RiskRedirect() {
+  const { model } = useParams()
+  const [sp] = useSearchParams()
+  const n = new URLSearchParams()
+  if (model) n.set('m', model)
+  else n.set('f', 'short')
+  const ch = sp.get('ch')
+  if (ch) n.set('ch', ch)
+  return <Navigate to={`/stock?${n.toString()}`} replace />
 }
