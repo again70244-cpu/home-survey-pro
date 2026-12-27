@@ -382,12 +382,18 @@ function riskParseJys_(grid, get) {
   if (hr < 0) return;
   var head = grid[hr], col = {}, months = [];
   var want = { '總庫存': 'total', '備貨': 'stock', '陳列': 'display', '採購在途': 'transit', '受訂': 'orders', '扣先報': 'deduct' };
+  // 「單價」之後是金額欄（總庫存、備貨、扣先報的金額）：數量欄只在單價之前找
+  var price = -1;
+  for (var c0 = 0; c0 < head.length; c0++) if (riskNorm_(head[c0]) === '單價') { price = c0; break; }
   for (var c = 0; c < head.length; c++) {
     var h = riskNorm_(head[c]);
-    if (want[h] && col[want[h]] == null) col[want[h]] = c;
+    if (want[h] && col[want[h]] == null && (price < 0 || c < price)) col[want[h]] = c;
+    // 12/26 起「扣先報」數量欄標題被寫成「受訂」：先報實銷的下一欄就是扣先報
+    if (h === '先報實銷' && col.deduct == null && c + 1 < head.length && (price < 0 || c + 1 < price)) col.deductNext = c + 1;
     if (h.indexOf('逾期') >= 0 && col.overdue == null) col.overdue = c;
     else if (col.overdue != null && c > col.overdue && h.indexOf('受訂量') >= 0) months.push({ col: c, label: h.slice(0, 20) });
   }
+  if (col.deduct == null && col.deductNext != null) col.deduct = col.deductNext;
   var mc = 4;
   for (var r = hr + 1; r < grid.length; r++) {
     var row = grid[r];

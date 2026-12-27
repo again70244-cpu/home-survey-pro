@@ -52,6 +52,9 @@ const int = (v: unknown, where: string, min = -10_000_000, max = 10_000_000): nu
   if (n < min || n > max) throw new BadRequest(`${where} 必須是整數`)
   return n
 }
+// 扣先報（App 沒有用到）：12/26 起表頭錯位，舊版 Apps Script 會讀到金額欄（上千萬）。
+// 不合理的數字當 0，不因為這一欄整份被擋；其他欄位仍然嚴格檢查
+const deductQty = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1_000_000 ? Math.round(v) : 0)
 const intOrNull = (v: unknown, where: string) => (v === null ? null : int(v, where))
 const dateOrNull = (v: unknown, where: string) => {
   if (v === null) return null
@@ -134,7 +137,7 @@ export function validateModel(raw: unknown, weeks: number, i: number) {
     if (!Array.isArray(o.months) || o.months.length > 8) throw new BadRequest(`${w}.jys.months 格式錯誤`)
     jys = {
       total: int(o.total, 'total'), stock: int(o.stock, 'stock'), display: int(o.display, 'display'), transit: int(o.transit, 'transit'),
-      orders: int(o.orders, 'orders'), deduct: int(o.deduct, 'deduct'), overdue: int(o.overdue, 'overdue'),
+      orders: int(o.orders, 'orders'), deduct: deductQty(o.deduct), overdue: int(o.overdue, 'overdue'),
       months: o.months.map((x, j) => {
         if (!Array.isArray(x) || x.length !== 2) throw new BadRequest(`${w}.jys.months[${j}] 格式錯誤`)
         return [safeLabel(x[0], `${w}.jys.months[${j}]`, 20), int(Math.round(Number(x[1])), `${w}.jys.months[${j}]`)] as [string, number]
