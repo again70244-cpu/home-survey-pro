@@ -45,9 +45,12 @@ const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.i
 function keysOnly(o: Obj, allowed: string[], where: string) {
   for (const k of Object.keys(o)) if (!allowed.includes(k)) throw new BadRequest(`${where} 不允許的欄位：${k}`)
 }
+// Excel 公式算出的台數可能帶小數（例如 12.5 或 11.999999）：四捨五入成整數；不是數字才拒絕
 const int = (v: unknown, where: string, min = -10_000_000, max = 10_000_000): number => {
-  if (!Number.isInteger(v) || (v as number) < min || (v as number) > max) throw new BadRequest(`${where} 必須是整數`)
-  return v as number
+  if (typeof v !== 'number' || !Number.isFinite(v)) throw new BadRequest(`${where} 必須是整數`)
+  const n = Math.round(v)
+  if (n < min || n > max) throw new BadRequest(`${where} 必須是整數`)
+  return n
 }
 const intOrNull = (v: unknown, where: string) => (v === null ? null : int(v, where))
 const dateOrNull = (v: unknown, where: string) => {

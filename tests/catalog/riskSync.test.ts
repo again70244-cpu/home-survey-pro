@@ -217,6 +217,19 @@ describe('RiskSync.gs：解析 LG 庫存表（含隱藏工作表）', () => {
     expect(() => validatePayload(p)).not.toThrow()
   })
 
+  it('Excel 公式算出帶小數的台數（12/26 的 deduct）→ 四捨五入，不會整份被擋；不是數字仍然拒絕', () => {
+    const { ctx } = makeEnv([])
+    const p = parse(ctx, BOOK_1212(), 'LG261212庫存表', '2026-12-12')
+    const m = p.models.find((x: any) => x.jys)
+    m.jys.deduct = 236.5; m.jys.stock = 0.9999999
+    const v = validatePayload(p) as any
+    const vm2 = v.models.find((x: any) => x.model === m.model)
+    expect(vm2.jys.deduct).toBe(237)
+    expect(vm2.jys.stock).toBe(1)
+    m.jys.deduct = '12'
+    expect(() => validatePayload(p)).toThrow('deduct 必須是整數')
+  })
+
   it('快照日期：主旨／檔名 LGyymmdd 優先；只有表名時用表名；兩者不同時兩個都記', () => {
     const { ctx } = makeEnv([])
     const p = parse(ctx, BOOK_1128(), 'LG261205庫存表', '2026-12-05')
